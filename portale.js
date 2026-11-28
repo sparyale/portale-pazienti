@@ -56,8 +56,18 @@
     try {
       const doc = await getJSON(`${FS}/pazienti/${s.uid}`);
       const f = doc.fields || {};
-      DATA = { nome: (f.nome || {}).stringValue || '', studio: parse(f.studio) || {}, dieta: parse(f.dieta), scheda: parse(f.scheda), offline: false };
-      try { localStorage.setItem(LS_CACHE + s.uid, JSON.stringify(DATA)); } catch (e) { /* spazio esaurito: si continua senza copia */ }
+      DATA = { nome: (f.nome || {}).stringValue || '', studio: parse(f.studio) || {}, dieta: parse(f.dieta), scheda: parse(f.scheda), informativa: parse(f.informativa), offline: false };
+      // consenso: vale l'ultima registrazione, se è un'accettazione della versione attuale dell'informativa
+      if (DATA.informativa) {
+        const r = await getJSON(`${FS}/pazienti/${s.uid}/consensi?pageSize=300`);
+        const v = x => (x ? x.stringValue ?? x.timestampValue ?? '' : '');
+        const list = (r.documents || []).map(d => ({ tipo: v(d.fields.tipo), versione: v(d.fields.versione), firma: v(d.fields.firma), quando: v(d.fields.quando) })).sort((a, b) => a.quando.localeCompare(b.quando));
+        DATA.consenso = list[list.length - 1] || null;
+        DATA.needConsent = !(DATA.consenso && DATA.consenso.tipo === 'accettato' && DATA.consenso.versione === DATA.informativa.versione);
+      }
+      // la copia sul telefono si tiene solo se il consenso è valido
+      if (DATA.needConsent) localStorage.removeItem(LS_CACHE + s.uid);
+      else try { localStorage.setItem(LS_CACHE + s.uid, JSON.stringify(DATA)); } catch (e) { /* spazio esaurito: si continua senza copia */ }
     } catch (e) {
       const m = String(e.message);
       if (m === 'LOGIN' || /TOKEN|INVALID_REFRESH|USER_NOT_FOUND|USER_DISABLED/.test(m)) { logout(); UI.err = m === 'LOGIN' ? '' : 'Sessione scaduta: accedi di nuovo.'; return; }
@@ -71,6 +81,20 @@
     const s = sess();
     const r = await getJSON(`${FS}/pazienti/${s.uid}/versioni?pageSize=50&orderBy=data%20desc`);
     UI.versions = (r.documents || []).map(d => ({ id: d.name.split('/').pop(), tipo: d.fields.tipo.stringValue, titolo: (d.fields.titolo || {}).stringValue || '', data: (d.fields.data || {}).timestampValue, contenuto: d.fields.contenuto }));
+  }
+  // registra accettazione o revoca: documento nuovo, con data e ora del server (le regole vietano di modificarlo)
+  async function writeConsent(tipo, firma) {
+    const s = sess(), info = DATA.informativa;
+    const AB = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(20)), b => AB[b % AB.length]).join('');
+    const sv = x => ({ stringValue: String(x) });
+    const fields = { tipo: sv(tipo), versione: sv(info.versione), firma: sv(firma), ua: sv(navigator.userAgent.slice(0, 300)) };
+    if (tipo === 'accettato') fields.testo = sv(info.testo);
+    await call(`${FS}:commit`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await token() },
+      body: JSON.stringify({ writes: [{ update: { name: `projects/${CFG.projectId}/databases/(default)/documents/pazienti/${s.uid}/consensi/${id}`, fields },
+        updateTransforms: [{ fieldPath: 'quando', setToServerValue: 'REQUEST_TIME' }], currentDocument: { exists: false } }] }),
+    });
   }
   function logout() {
     const s = sess();
@@ -118,7 +142,7 @@
     return `<header class="top">${st.logo ? `<img class="logo" src="${esc(st.logo)}" alt="">` : ''}<div class="who"><small>${esc(st.label || '')}</small><b>${esc(st.name || 'Il mio piano')}</b></div>
       <button class="icon" data-act="menu" aria-label="Menu">⋯</button></header>
       ${UI.open.menu ? `<div class="menu"><div class="sub">Accesso come ${esc(sess().email)}</div>
-        <button data-act="versions">Versioni precedenti</button><button data-act="reload">Aggiorna</button><button data-act="logout">Esci</button>
+        ${DATA.needConsent ? '' : '<button data-act="versions">Versioni precedenti</button>'}<button data-act="reload">Aggiorna</button>${DATA.informativa ? '<button data-act="privacy">Privacy e consenso</button>' : ''}<button data-act="logout">Esci</button>
         ${st.phone || st.email ? `<div class="contacts">${st.phone ? `<a href="tel:${esc(st.phone.replace(/\s/g, ''))}">${esc(st.phone)}</a>` : ''}${st.email ? `<a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}</div>` : ''}</div>` : ''}
       ${DATA.offline ? '<div class="offline">Sei offline: stai vedendo l\'ultima versione salvata sul telefono.</div>' : ''}
       ${UI.version ? `<div class="offline">Stai vedendo una versione precedente (${esc(itDate(UI.version.data))}). <button class="link" data-act="version-close">Torna alla attuale</button></div>` : ''}`;
@@ -203,15 +227,47 @@
       <button class="btn" data-act="versions-close">‹ Indietro</button>`;
   }
 
+  // ---------------------------------------------------------------- informativa e consenso
+  function viewConsent() {
+    const info = DATA.informativa, c = DATA.consenso;
+    const why = c && c.tipo === 'revocato' ? 'Hai revocato il consenso: per tornare a usare il portale devi accettare di nuovo.'
+      : c ? 'L\'informativa è stata aggiornata: leggila e conferma per continuare.' : 'Prima di vedere il tuo piano leggi l\'informativa sul trattamento dei dati e dai il tuo consenso.';
+    if (UI.declined) {
+      return `<div class="titlebar"><h1>Consenso non dato</h1></div><div class="card text">Senza il consenso non è possibile usare il portale. Non cambia nulla per il tuo percorso: il tuo professionista ti darà il piano su carta o in PDF. Se cambi idea puoi tornare qui in qualsiasi momento.</div>
+        <div class="row-btns"><button class="btn" data-act="consent-back">‹ Rileggi l'informativa</button><button class="btn" data-act="logout">Esci</button></div>`;
+    }
+    return `<div class="titlebar"><h1>Prima di iniziare</h1><div class="sub">${esc(why)}</div></div>
+      <div class="card consent-text">${nl(info.testo)}</div>
+      <form id="f-consent" class="card consent-form">
+        <label class="check"><input type="checkbox" name="ok" required> <span>Ho letto l'informativa e <b>acconsento</b> al trattamento dei miei dati, compresi quelli relativi alla salute, per usare il portale.</span></label>
+        <label>Nome e cognome (vale come firma)<input type="text" name="firma" autocomplete="name" required minlength="3" maxlength="100"></label>
+        ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}
+        <button class="btn primary" ${UI.busy ? 'disabled' : ''}>${UI.busy ? 'Registrazione…' : 'Accetto e continuo'}</button>
+        <button type="button" class="link" data-act="consent-no">Non accetto</button>
+        <div class="tiny">Verranno registrati data e ora, il nome indicato, la versione dell'informativa (${esc(info.versione)}) e il tipo di dispositivo.</div>
+      </form>`;
+  }
+  function viewPrivacy() {
+    const c = DATA.consenso;
+    return `<div class="titlebar"><h1>Privacy e consenso</h1>${c && c.tipo === 'accettato' ? `<div class="sub">Consenso dato da ${esc(c.firma)} il ${esc(new Date(c.quando).toLocaleString('it-IT'))}</div>` : ''}</div>
+      <div class="card consent-text">${nl(DATA.informativa.testo)}</div>
+      ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}
+      <div class="card"><b>Revoca del consenso</b><div class="sub" style="margin:4px 0 10px">Non vedrai più dieta e scheda nel portale e il tuo professionista ne sarà informato. Puoi dare di nuovo il consenso quando vuoi.</div>
+        <button class="btn danger" data-act="consent-revoke" ${UI.busy ? 'disabled' : ''}>Revoca il consenso</button></div>
+      <button class="btn" data-act="privacy-close">‹ Indietro</button>`;
+  }
+
   function render() {
     if (!sess()) { $app.innerHTML = UI.forgot ? viewForgot() : viewLogin(); return; }
     if (!DATA) { $app.innerHTML = '<div class="loading">Caricamento…</div>'; return; }
     theme();
     let body;
-    if (UI.showVersions) body = viewVersions();
+    if (DATA.needConsent && !DATA.error) { $app.innerHTML = header() + `<main>${viewConsent()}</main>`; return; }
+    if (UI.showPrivacy) body = viewPrivacy();
+    else if (UI.showVersions) body = viewVersions();
     else if (DATA.error) body = `<div class="empty card">${esc(DATA.error)}</div>`;
     else body = UI.view === 'scheda' ? viewWorkout() : viewDiet();
-    $app.innerHTML = header() + `<main>${body}</main>` + (UI.showVersions ? '' : tabs());
+    $app.innerHTML = header() + `<main>${body}</main>` + (UI.showVersions || UI.showPrivacy ? '' : tabs());
     startAnim();
   }
 
@@ -249,7 +305,7 @@
     wday: el => { UI.wDay = Number(el.dataset.i); render(); window.scrollTo(0, 0); },
     fold: el => { UI.open[el.dataset.k] = !UI.open[el.dataset.k]; render(); },
     menu: () => { UI.open.menu = !UI.open.menu; render(); },
-    logout: () => { logout(); UI.open = {}; render(); },
+    logout: () => { logout(); UI.open = {}; UI.declined = UI.showPrivacy = UI.showVersions = false; UI.err = ''; render(); },
     reload: async () => { UI.open.menu = false; DATA = null; render(); await load(); render(); },
     'toggle-anim': el => { const k = el.dataset.ex + el.closest('.ex').querySelector('.lab').textContent; paused.has(k) ? paused.delete(k) : paused.add(k); },
     versions: async () => {
@@ -263,6 +319,19 @@
       UI.version = { ...v, obj: parse(v.contenuto) }; UI.view = v.tipo; UI.showVersions = false; UI.day = null; UI.wDay = 0; render(); window.scrollTo(0, 0);
     },
     'version-close': () => { UI.version = null; UI.day = null; render(); },
+    privacy: () => { UI.open.menu = false; UI.showPrivacy = true; UI.showVersions = false; UI.err = ''; render(); window.scrollTo(0, 0); },
+    'privacy-close': () => { UI.showPrivacy = false; render(); },
+    'consent-no': () => { UI.declined = true; UI.err = ''; render(); window.scrollTo(0, 0); },
+    'consent-back': () => { UI.declined = false; render(); },
+    'consent-revoke': async () => {
+      if (!confirm('Revocare il consenso? Non vedrai più dieta e scheda nel portale.')) return;
+      UI.busy = true; UI.err = ''; render();
+      try {
+        await writeConsent('revocato', (DATA.consenso && DATA.consenso.firma) || sess().email);
+        UI.showPrivacy = false; UI.declined = false; DATA = null; render(); await load();
+      } catch (e) { UI.err = String(e.message) === 'OFFLINE' ? 'Nessuna connessione: riprova quando sei online.' : human(e); }
+      UI.busy = false; render();
+    },
   };
   $app.addEventListener('click', ev => {
     const el = ev.target.closest('[data-act]');
@@ -276,6 +345,11 @@
       if (ev.target.id === 'f-login') {
         await login(String(f.get('email')).trim(), String(f.get('password')));
         UI.busy = false; render(); await load();
+      } else if (ev.target.id === 'f-consent') {
+        const firma = String(f.get('firma') || '').trim().replace(/\s+/g, ' ');
+        if (!f.get('ok') || firma.length < 3) throw new Error('Spunta la casella e scrivi nome e cognome.');
+        await writeConsent('accettato', firma);
+        DATA = null; UI.busy = false; render(); await load(); window.scrollTo(0, 0);
       } else {
         await post(`${ID}sendOobCode?key=${CFG.apiKey}`, { requestType: 'PASSWORD_RESET', email: String(f.get('email')).trim() }, { 'X-Firebase-Locale': 'it' });
         UI.msg = 'Se l\'email è registrata riceverai a breve il link (controlla anche lo spam).';

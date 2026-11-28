@@ -31,7 +31,8 @@ Il repository contiene solo il codice del portale, nessun dato dei pazienti.
 
 ## 3. Uso quotidiano
 
-- **Creare un accesso**: scheda del paziente › **Portale** › email del paziente, spunta il consenso firmato › **Crea accesso**. Il paziente riceve l'email per scegliere la password.
+- **Creare un accesso**: scheda del paziente › **Portale** › email del paziente › **Crea accesso**. Il paziente riceve l'email per scegliere la password.
+- **Consenso digitale**: al primo accesso il paziente legge l'informativa (testo in Impostazioni › Portale pazienti › 5), scrive nome e cognome e accetta; finché non accetta non vede nulla. Nella scheda del paziente **Verifica** mostra lo stato, **Stampa registro** produce il registro con data e ora del server e il testo accettato. Il paziente può revocare dal menu ⋯ › Privacy e consenso.
 - **Pubblicare**: dalla dieta o dalla scheda di allenamento, **Pubblica sul portale** (poi **↻ Aggiorna sul portale** dopo le modifiche). Il paziente vede le modifiche solo quando ripubblichi.
 - **Revocare**: scheda del paziente › Portale › **Revoca accesso** (cancella i contenuti pubblicati). Per cancellare anche l'account: Firebase › Authentication › Users.
 - Il paziente può installare il portale sulla schermata Home (Safari: Condividi › Aggiungi a Home; Chrome: menu › Installa app).
@@ -46,4 +47,4 @@ poi ripubblica la cartella `portale` su GitHub.
 
 ## Privacy
 
-Diete e schede sono dati relativi alla salute (art. 9 GDPR): raccogli il consenso scritto del paziente all'uso del portale, aggiorna l'informativa, usa la località europea del database e accetta i termini per il trattamento dei dati di Firebase (Impostazioni progetto › Privacy). Il piano gratuito Spark basta per un uso di prova con pochi pazienti.
+Diete e schede sono dati relativi alla salute (art. 9 GDPR): il consenso viene raccolto in forma digitale al primo accesso (fai verificare il testo dell'informativa da chi ti segue per la privacy), usa la località europea del database e accetta i termini per il trattamento dei dati di Firebase (Impostazioni progetto › Privacy). Il piano gratuito Spark basta per un uso di prova con pochi pazienti.
