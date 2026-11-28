@@ -311,21 +311,33 @@ const Figura = (() => {
     thighF: [[0.04, 8, 8], [0.35, 8.6, 8.6], [0.95, 5.6, 5.6]],
     shankF: [[0.04, 5.4, 5.4], [0.3, 6.4, 6.4], [0.95, 3.6, 3.6]],
   };
+  // direzione dell'avambraccio (gomito -> mano); se è in forte scorcio il manubrio resta orizzontale
+  const farmDir = (E, W) => { const v = minus(W, E); return len(v) > 6 ? unit(v) : [0, 1]; };
+  // manubrio visto dal lato dell'impugnatura, perpendicolare all'avambraccio.
+  // k = 1: di profilo pieno; k < 1: di tre quarti (impugnatura più corta, dischi che si vedono in parte di faccia)
+  // axis: 'v' = verticale (goblet, tenuto per il disco superiore); 'farm' = in linea con le braccia (pullover)
+  function dumbbell(W, E, k, axis) {
+    let d = farmDir(E, W), n = [-d[1], d[0]];
+    if (axis === 'v') { W = plus(W, [0, 11]); n = [0, 1]; d = [-1, 0]; k = 1; }
+    if (axis === 'farm') { W = plus(W, [d[0] * 11, d[1] * 11]); n = d; d = [-n[1], n[0]]; k = 1; }
+    const hl = 9 * k + 4;
+    const rot = (Math.atan2(d[1], d[0]) * 180 / Math.PI - 90).toFixed(1);
+    const plate = (c, lite) => `<ellipse cx="${f1(c[0])}" cy="${f1(c[1])}" rx="${f1(Math.max(2.6, 5 * Math.sqrt(1 - k * k)))}" ry="7.5" transform="rotate(${rot} ${f1(c[0])} ${f1(c[1])})" fill="${lite ? '#3a4247' : COL.metal}" stroke="#4a555b" stroke-width="1"/>`;
+    const a = plus(W, [n[0] * hl, n[1] * hl]), b = plus(W, [-n[0] * hl, -n[1] * hl]);
+    return plate(b, false) + line(plus(W, [n[0] * (hl - 1), n[1] * (hl - 1)]), plus(W, [-n[0] * (hl - 1), -n[1] * (hl - 1)]), 3, COL.metal) + plate(a, k < 1);
+  }
+  // maniglia del cavo / dell'elastico nel pugno
+  const handleAt = (W, E) => { const d = farmDir(E, W), n = [-d[1] * 5, d[0] * 5]; return line(plus(W, n), minus(W, n), 4, COL.metal); };
   function equipment(kind, at, J, ex, view) {
     if (!kind || kind === 'none') return '';
     const P = plus(typeof at === 'string' ? J[at] : at, (ex.equip && ex.equip.off) || [0, 0]);
     if (view === 'side') {
       if (kind === 'barbell' || kind === 'ez') return plateSide(P, kind === 'ez' ? 16 : 22);
-      if (kind === 'dumbbell' && ex.equip.grip === 'neutral') {
-        const d = unit(minus(P, J.E)), n = [-d[1], d[0]];
-        const end = k => plus(P, [n[0] * 10 * k, n[1] * 10 * k]);
-        const plate = k => line(plus(end(k), [-d[0] * 7, -d[1] * 7]), plus(end(k), [d[0] * 7, d[1] * 7]), 5, COL.metal);
-        return line(end(-1), end(1), 3, COL.metal) + plate(-1) + plate(1);
-      }
-      if (kind === 'dumbbell') return circle(P, 9, COL.metal) + `<circle cx="${f1(P[0])}" cy="${f1(P[1])}" r="6" fill="none" stroke="#4a555b" stroke-width="1.2"/>` + circle(P, 2.5, '#aab4b9');
+      // di lato: presa neutra = manubrio di profilo; presa prona/supina = di tre quarti
+      if (kind === 'dumbbell') return dumbbell(P, J.E, ex.equip.grip === 'neutral' ? 1 : 0.6, ex.equip.axis);
       if (kind === 'kettlebell') return kb(P);
       if (kind === 'ball') return circle(P, 11, '#8a6f5a') + line(plus(P, [-11, 0]), plus(P, [11, 0]), 1.2, '#6e5646');
-      if (kind === 'handle') return line(plus(P, [-5, 0]), plus(P, [5, 0]), 4, COL.metal);
+      if (kind === 'handle') return handleAt(P, J.E);
       if (kind === 'latbar') return circle(P, 3.4, COL.metal);
       if (kind === 'pad') return circle(P, 7, COL.machine);
       return '';
@@ -340,16 +352,9 @@ const Figura = (() => {
       const pl = x => `<rect x="${f1(x - 4.5)}" y="${f1(y - 20)}" width="9" height="40" rx="2" fill="${COL.metal}" stroke="#4a555b" stroke-width="1"/>`;
       return line([x0 - 6, y], [x1 + 6, y], 3.4, COL.metal) + pl(x0 + 4) + pl(x1 - 4);
     }
-    if (kind === 'dumbbell' && ex.equip.grip === 'neutral') {
-      // presa neutra vista di fronte: il manubrio si vede di testa
-      const db = W => circle(W, 8, COL.metal) + `<circle cx="${f1(W[0])}" cy="${f1(W[1])}" r="5" fill="none" stroke="#4a555b" stroke-width="1.1"/>` + circle(W, 2, '#aab4b9');
-      return db(Wr) + db(Wl);
-    }
-    if (kind === 'dumbbell') {
-      const db = W => line(plus(W, [-8, 0]), plus(W, [8, 0]), 3, COL.metal) + `<rect x="${f1(W[0] - 11)}" y="${f1(W[1] - 7)}" width="5" height="14" rx="1.5" fill="${COL.metal}"/><rect x="${f1(W[0] + 6)}" y="${f1(W[1] - 7)}" width="5" height="14" rx="1.5" fill="${COL.metal}"/>`;
-      return db(Wr) + db(Wl);
-    }
-    if (kind === 'handle') return line(plus(Wr, [-4, 0]), plus(Wr, [4, 0]), 4, COL.metal) + line(plus(Wl, [-4, 0]), plus(Wl, [4, 0]), 4, COL.metal);
+    // di fronte / dai piedi / dall'alto: presa prona/supina = di profilo; presa neutra = di tre quarti
+    if (kind === 'dumbbell') { const k = ex.equip.grip === 'neutral' ? 0.6 : 1; return dumbbell(Wr, J.Er, k, ex.equip.axis) + dumbbell(Wl, J.El, k, ex.equip.axis); }
+    if (kind === 'handle') return handleAt(Wr, J.Er) + handleAt(Wl, J.El);
     if (kind === 'kettlebell') return kb(Wr) + kb(Wl);
     if (kind === 'pad') return circle(Wr, 6, COL.machine) + circle(Wl, 6, COL.machine);
     return '';
