@@ -12,7 +12,7 @@
   const itDate = iso => { if (!iso) return ''; const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso); return d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }); };
   const nl = s => esc(s).replace(/\n/g, '<br>');
 
-  const UI = { view: 'dieta', day: null, wDay: 0, msg: '', err: '', busy: false, open: {}, version: null, versions: null };
+  const UI = { view: 'dieta', day: null, wDay: 0, msg: '', err: '', busy: false, open: {}, pov: {}, version: null, versions: null };
   let DATA = null; // { nome, studio, dieta, scheda }
 
   // ---------------------------------------------------------------- sessione
@@ -232,7 +232,8 @@
         ${it.perSet.map((x, j) => `<tr><td>${j + 1}ª</td><td>${esc(x.reps || '–')}</td>${it.perSet.some(y => y.load) ? `<td>${esc(x.load || '–')}</td>` : ''}${it.perSet.some(y => y.rpe) ? `<td>${esc(x.rpe || '–')}</td>` : ''}</tr>`).join('')}</table>` : '';
       return `${it.group ? `<div class="grp">${esc(it.group)}</div>` : ''}<section class="ex card">
         <div class="ex-h"><span class="lab">${esc(it.lab)}</span><div><h3>${esc(it.n)}</h3><div class="sub">${esc(it.eq)}</div></div></div>
-        <div class="fig" data-ex="${esc(it.exId)}" data-act="toggle-anim">${ex ? Figura.svgFigure(ex, 0) : ''}</div>
+        <div class="fig" data-ex="${esc(it.exId)}" data-v="${UI.pov[key] || 0}" data-act="toggle-anim">${ex ? Figura.svgFigure(povEx(ex, UI.pov[key]), 0) : ''}</div>
+        ${ex && Figura.views(ex).length > 1 ? `<div class="povs">${Figura.views(ex).map((v, j) => `<button class="pov ${(UI.pov[key] || 0) === j ? 'on' : ''}" data-act="pov" data-k="${key}" data-i="${j}">${esc(v.label)}</button>`).join('')}</div>` : ''}
         <div class="pres">${it.perSet && it.perSet.length ? cell('Serie', String(it.perSet.length)) : cell('Serie', it.sets)}${it.perSet && it.perSet.length ? '' : cell(it.kind === 'iso' ? 'Tenuta' : 'Ripetizioni', it.reps)}${cell('Recupero', it.rest)}${it.perSet && it.perSet.length ? '' : cell('Carico', it.load) + cell('RPE', it.rpe)}</div>
         ${ps}
         ${it.tech ? `<div class="tech"><b>${esc(it.tech)}</b>${it.techText ? `<div>${esc(it.techText)}</div>` : ''}</div>` : ''}
@@ -312,6 +313,8 @@
   const paused = new Set();
   let visible = new Set();
   const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) (e.isIntersecting ? visible.add(e.target) : visible.delete(e.target)); }, { rootMargin: '100px' }) : null;
+  // punto di vista scelto per la figura (laterale, frontale, dall'alto…)
+  const povEx = (ex, i) => { const v = Figura.views(ex); return (v[i || 0] || v[0]).ex; };
   function startAnim() {
     visible = new Set();
     document.querySelectorAll('.fig[data-ex]').forEach(el => (io ? io.observe(el) : visible.add(el)));
@@ -326,7 +329,7 @@
       for (const el of visible) {
         if (!el.isConnected || paused.has(el.dataset.ex + el.closest('.ex').querySelector('.lab').textContent)) continue;
         const ex = EX(el.dataset.ex);
-        if (ex) el.innerHTML = Figura.svgFigure(ex, u);
+        if (ex) el.innerHTML = Figura.svgFigure(povEx(ex, Number(el.dataset.v)), u);
       }
     }
     raf = requestAnimationFrame(tick);
@@ -343,6 +346,7 @@
     menu: () => { UI.open.menu = !UI.open.menu; render(); },
     logout: () => { logout(); UI.open = {}; UI.declined = UI.showPrivacy = UI.showVersions = false; UI.err = ''; render(); },
     reload: async () => { UI.open.menu = false; DATA = null; render(); await load(); render(); },
+    pov: el => { UI.pov[el.dataset.k] = Number(el.dataset.i) || 0; render(); },
     'toggle-anim': el => { const k = el.dataset.ex + el.closest('.ex').querySelector('.lab').textContent; paused.has(k) ? paused.delete(k) : paused.add(k); },
     versions: async () => {
       UI.open.menu = false; UI.showVersions = true; UI.versions = null; render();
