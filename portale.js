@@ -61,7 +61,11 @@
       if (DATA.informativa) {
         const r = await getJSON(`${FS}/pazienti/${s.uid}/consensi?pageSize=300`);
         const v = x => (x ? x.stringValue ?? x.timestampValue ?? '' : '');
-        const list = (r.documents || []).map(d => ({ tipo: v(d.fields.tipo), versione: v(d.fields.versione), firma: v(d.fields.firma), quando: v(d.fields.quando) })).sort((a, b) => a.quando.localeCompare(b.quando));
+        const list = (r.documents || []).map(d => ({ tipo: v(d.fields.tipo), versione: v(d.fields.versione), firma: v(d.fields.firma), quando: v(d.fields.quando) }));
+        // i consensi già scaricati dal professionista sono cancellati: online ne resta solo lo stato (senza nome)
+        const stato = parse(f.consensoStato);
+        if (stato && stato.quando) list.push({ ...stato, firma: '' });
+        list.sort((a, b) => a.quando.localeCompare(b.quando));
         DATA.consenso = list[list.length - 1] || null;
         DATA.needConsent = !(DATA.consenso && DATA.consenso.tipo === 'accettato' && DATA.consenso.versione === DATA.informativa.versione);
       }
@@ -249,7 +253,7 @@
   }
   function viewPrivacy() {
     const c = DATA.consenso;
-    return `<div class="titlebar"><h1>Privacy e consenso</h1>${c && c.tipo === 'accettato' ? `<div class="sub">Consenso dato da ${esc(c.firma)} il ${esc(new Date(c.quando).toLocaleString('it-IT'))}</div>` : ''}</div>
+    return `<div class="titlebar"><h1>Privacy e consenso</h1>${c && c.tipo === 'accettato' ? `<div class="sub">Consenso dato${c.firma ? ' da ' + esc(c.firma) : ''} il ${esc(new Date(c.quando).toLocaleString('it-IT'))}</div>` : ''}</div>
       <div class="card consent-text">${nl(DATA.informativa.testo)}</div>
       ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}
       <div class="card"><b>Revoca del consenso</b><div class="sub" style="margin:4px 0 10px">Non vedrai più dieta e scheda nel portale e il tuo professionista ne sarà informato. Puoi dare di nuovo il consenso quando vuoi.</div>
@@ -327,7 +331,7 @@
       if (!confirm('Revocare il consenso? Non vedrai più dieta e scheda nel portale.')) return;
       UI.busy = true; UI.err = ''; render();
       try {
-        await writeConsent('revocato', (DATA.consenso && DATA.consenso.firma) || sess().email);
+        await writeConsent('revocato', (DATA.consenso && DATA.consenso.firma) || '');
         UI.showPrivacy = false; UI.declined = false; DATA = null; render(); await load();
       } catch (e) { UI.err = String(e.message) === 'OFFLINE' ? 'Nessuna connessione: riprova quando sei online.' : human(e); }
       UI.busy = false; render();
