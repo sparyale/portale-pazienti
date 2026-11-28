@@ -68,6 +68,9 @@
         list.sort((a, b) => a.quando.localeCompare(b.quando));
         DATA.consenso = list[list.length - 1] || null;
         DATA.needConsent = !(DATA.consenso && DATA.consenso.tipo === 'accettato' && DATA.consenso.versione === DATA.informativa.versione);
+      } else {
+        // senza informativa non si mostra nulla: il consenso è obbligatorio prima di vedere i contenuti
+        DATA.needConsent = true;
       }
       // la copia sul telefono si tiene solo se il consenso è valido
       if (DATA.needConsent) localStorage.removeItem(LS_CACHE + s.uid);
@@ -75,8 +78,10 @@
     } catch (e) {
       const m = String(e.message);
       if (m === 'LOGIN' || /TOKEN|INVALID_REFRESH|USER_NOT_FOUND|USER_DISABLED/.test(m)) { logout(); UI.err = m === 'LOGIN' ? '' : 'Sessione scaduta: accedi di nuovo.'; return; }
-      const cached = localStorage.getItem(LS_CACHE + s.uid);
+      // la copia sul telefono si usa solo senza rete; per altri errori (permessi, ecc.) non si mostra nulla
+      const cached = m === 'OFFLINE' && localStorage.getItem(LS_CACHE + s.uid);
       if (cached) { DATA = { ...JSON.parse(cached), offline: true }; return; }
+      if (m !== 'OFFLINE') localStorage.removeItem(LS_CACHE + s.uid);
       DATA = { nome: '', studio: {}, dieta: null, scheda: null, offline: m === 'OFFLINE', error: m === 'OFFLINE' ? '' : human(e) };
     }
     if (!DATA.dieta && DATA.scheda) UI.view = 'scheda';
@@ -146,7 +151,7 @@
     return `<header class="top">${st.logo ? `<img class="logo" src="${esc(st.logo)}" alt="">` : ''}<div class="who"><small>${esc(st.label || '')}</small><b>${esc(st.name || 'Il mio piano')}</b></div>
       <button class="icon" data-act="menu" aria-label="Menu">⋯</button></header>
       ${UI.open.menu ? `<div class="menu"><div class="sub">Accesso come ${esc(sess().email)}</div>
-        ${DATA.needConsent ? '' : '<button data-act="versions">Versioni precedenti</button>'}<button data-act="reload">Aggiorna</button>${DATA.informativa ? '<button data-act="privacy">Privacy e consenso</button>' : ''}<button data-act="logout">Esci</button>
+        ${DATA.needConsent ? '' : '<button data-act="versions">Versioni precedenti</button>'}<button data-act="reload">Aggiorna</button>${DATA.informativa && !DATA.needConsent ? '<button data-act="privacy">Privacy e consenso</button>' : ''}<button data-act="logout">Esci</button>
         ${st.phone || st.email ? `<div class="contacts">${st.phone ? `<a href="tel:${esc(st.phone.replace(/\s/g, ''))}">${esc(st.phone)}</a>` : ''}${st.email ? `<a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}</div>` : ''}</div>` : ''}
       ${DATA.offline ? '<div class="offline">Sei offline: stai vedendo l\'ultima versione salvata sul telefono.</div>' : ''}
       ${UI.version ? `<div class="offline">Stai vedendo una versione precedente (${esc(itDate(UI.version.data))}). <button class="link" data-act="version-close">Torna alla attuale</button></div>` : ''}`;
@@ -234,6 +239,8 @@
   // ---------------------------------------------------------------- informativa e consenso
   function viewConsent() {
     const info = DATA.informativa, c = DATA.consenso;
+    if (!info) return `<div class="titlebar"><h1>Quasi pronto</h1></div><div class="card text">Il tuo professionista non ha ancora attivato l'informativa sulla privacy per il tuo accesso. Quando lo farà, qui potrai leggerla e dare il consenso; poi vedrai il tuo piano.</div>
+      <div class="row-btns"><button class="btn" data-act="reload">Aggiorna</button><button class="btn" data-act="logout">Esci</button></div>`;
     const why = c && c.tipo === 'revocato' ? 'Hai revocato il consenso: per tornare a usare il portale devi accettare di nuovo.'
       : c ? 'L\'informativa è stata aggiornata: leggila e conferma per continuare.' : 'Prima di vedere il tuo piano leggi l\'informativa sul trattamento dei dati e dai il tuo consenso.';
     if (UI.declined) {
