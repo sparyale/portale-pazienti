@@ -222,15 +222,15 @@ const Figura = (() => {
   }
 
   // ---------------------------------------------------------------- disegno
-  const COL = { body: '#b9c7ce', far: '#dbe3e7', head: '#c5d1d7', machine: '#8e9ba2', bench: '#5f6e76', metal: '#3b4a52', floor: '#c9d3d8' };
+  const COL = { body: '#b4bec4', far: '#d9dfe2', head: '#b4bec4', machine: '#6c777d', bench: '#30373c', metal: '#24292d', floor: '#d5dde1', edge: '#7f8c93', edgeFar: '#bfc8cc' };
   function heat(a) {
-    const c0 = [246, 200, 160], c1 = [214, 48, 31];
+    const c0 = [244, 168, 118], c1 = [212, 42, 30];
     const t = Math.max(0, Math.min(1, (a - 0.1) / 0.9));
     return `rgb(${c0.map((x, i) => Math.round(x + (c1[i] - x) * t)).join(',')})`;
   }
   const line = (a, b, w, c, extra = '') => `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"${extra}/>`;
   const circle = (c, r, fill, extra = '') => `<circle cx="${f1(c[0])}" cy="${f1(c[1])}" r="${f1(r)}" fill="${fill}"${extra}/>`;
-  // fascia muscolare lungo un segmento: side +1/-1 rispetto alla normale del segmento, da t0 a t1 della lunghezza
+  // fascia muscolare lungo un segmento (usata solo dove non c'è un contorno volumetrico)
   function stripe(P, Q, w, side, act, t0 = 0.12, t1 = 0.88) {
     if (!act || act < 0.08) return '';
     const d = minus(Q, P), l = len(d), du = unit(d), n = [-du[1], du[0]];
@@ -238,15 +238,80 @@ const Figura = (() => {
     const a = [P[0] + d[0] * t0 + n[0] * o, P[1] + d[1] * t0 + n[1] * o], b = [P[0] + d[0] * t1 + n[0] * o, P[1] + d[1] * t1 + n[1] * o];
     return l > 1 ? line(a, b, w * 0.5, heat(act), ` opacity="${(0.45 + 0.55 * act).toFixed(2)}"`) : '';
   }
+
+  // ---- corpo "volumetrico": contorni morbidi, sfumatura grigia come un cilindro illuminato dall'alto a sinistra,
+  // muscoli al lavoro colorati sul corpo
+  // contorno chiuso morbido (Catmull-Rom → curve di Bézier)
+  function smooth(pts) {
+    const n = pts.length; let d = `M${f1(pts[0][0])},${f1(pts[0][1])}`;
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      d += `C${f1(p1[0] + (p2[0] - p0[0]) / 6)},${f1(p1[1] + (p2[1] - p0[1]) / 6)} ${f1(p2[0] - (p3[0] - p1[0]) / 6)},${f1(p2[1] - (p3[1] - p1[1]) / 6)} ${f1(p2[0])},${f1(p2[1])}`;
+    }
+    return d + 'Z';
+  }
+  // punto nel riferimento di un segmento: t lungo P→Q, o in perpendicolare (+ = normale [-dy, dx])
+  const loc = (P, Q, t, o) => { const d = minus(Q, P), u = unit(d); return [P[0] + d[0] * t - u[1] * o, P[1] + d[1] * t + u[0] * o]; };
+  const LIGHT = unit([-0.55, -1]);
+  let DEFS = [], GID = 0, GPRE = 'fg';
+  const TONES = {
+    near: ['#e1e6e9', '#c2cbd0', '#8d999f'], far: ['#eef1f3', '#dde3e6', '#c3ccd0'],
+  };
+  // sfumatura lungo la direzione A→B (A = lato in luce)
+  function grad(A, B, tone) {
+    const id = GPRE + (DEFS.length + 1), c = TONES[tone];
+    DEFS.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f1(A[0])}" y1="${f1(A[1])}" x2="${f1(B[0])}" y2="${f1(B[1])}"><stop offset="0" stop-color="${c[0]}"/><stop offset="0.4" stop-color="${c[1]}"/><stop offset="1" stop-color="${c[2]}"/></linearGradient>`);
+    return `url(#${id})`;
+  }
+  // sfumatura trasversale a un segmento, con il lato in luce verso la sorgente
+  function crossGrad(P, Q, w, tone, t = 0.5) {
+    const d = unit(minus(Q, P)), n = [-d[1], d[0]], s = n[0] * LIGHT[0] + n[1] * LIGHT[1] >= 0 ? 1 : -1;
+    return grad(loc(P, Q, t, s * w), loc(P, Q, t, -s * w), tone);
+  }
+  const shape = (d, fill, tone, extra = '') => `<path d="${d}" fill="${fill}" stroke="${tone === 'far' ? COL.edgeFar : COL.edge}" stroke-width="0.9" stroke-linejoin="round"${extra}/>`;
+  // segmento del corpo: prof = [[t, mezza larghezza lato +, mezza larghezza lato -], ...]
+  function seg(P, Q, prof, tone = 'near') {
+    if (len(minus(Q, P)) < 0.5) Q = plus(P, [0, 0.5]);
+    const l = len(minus(Q, P)), a = prof[0], b = prof[prof.length - 1];
+    const pts = [loc(P, Q, a[0] - (a[1] + a[2]) * 0.4 / l, (a[1] - a[2]) / 2)];
+    for (const [t, w] of prof) pts.push(loc(P, Q, t, w));
+    pts.push(loc(P, Q, b[0] + (b[1] + b[2]) * 0.4 / l, (b[1] - b[2]) / 2));
+    for (let i = prof.length - 1; i >= 0; i--) pts.push(loc(P, Q, prof[i][0], -prof[i][2]));
+    const w = Math.max(...prof.map(x => Math.max(x[1], x[2])));
+    return shape(smooth(pts), crossGrad(P, Q, w, tone), tone);
+  }
+  function ball(c, r, tone = 'near') {
+    const A = plus(c, [LIGHT[0] * r, LIGHT[1] * r]), B = plus(c, [-LIGHT[0] * r, -LIGHT[1] * r]);
+    return circle(c, r, grad(A, B, tone), ` stroke="${tone === 'far' ? COL.edgeFar : COL.edge}" stroke-width="0.9"`);
+  }
+  // ventre muscolare sul segmento: lato +1/-1 (0 = al centro), da t0 a t1, w = mezza larghezza del segmento
+  function musc(P, Q, w, side, a, t0 = 0.12, t1 = 0.88) {
+    if (!a || a < 0.08 || len(minus(Q, P)) < 1) return '';
+    const tm = (t0 + t1) / 2, s = side || 0;
+    const pts = s ? [loc(P, Q, t0, s * w * 0.4), loc(P, Q, tm, s * w * 0.9), loc(P, Q, t1, s * w * 0.4), loc(P, Q, tm, -s * w * 0.05)]
+      : [loc(P, Q, t0, 0), loc(P, Q, tm, w * 0.72), loc(P, Q, t1, 0), loc(P, Q, tm, -w * 0.72)];
+    return `<path d="${smooth(pts)}" fill="${heat(a)}" opacity="${(0.5 + 0.5 * a).toFixed(2)}"/>`;
+  }
+  const PROF = {
+    thigh: [[0.04, 9.5, 9.5], [0.42, 8.6, 9], [0.95, 6, 6]],
+    shank: [[0.04, 5.6, 5.4], [0.3, 7.4, 5], [0.95, 3.6, 3.4]],
+    foot: [[0.04, 3.4, 3], [0.6, 2.8, 2.4], [0.96, 1.9, 1.7]],
+    uarm: [[0.04, 6.4, 6.4], [0.45, 5.8, 5.6], [0.95, 4.2, 4.2]],
+    farm: [[0.04, 4.6, 4.6], [0.3, 4.9, 4.7], [0.95, 3, 3]],
+    torso: [[-0.04, 9, 11], [0.3, 8, 7.6], [0.7, 11, 10.4], [0.97, 7.5, 8.2]],
+    neck: [[0, 4.6, 4.6], [0.9, 4, 4]],
+    thighF: [[0.04, 8, 8], [0.35, 8.6, 8.6], [0.95, 5.6, 5.6]],
+    shankF: [[0.04, 5.4, 5.4], [0.3, 6.4, 6.4], [0.95, 3.6, 3.6]],
+  };
   function equipment(kind, at, J, ex, view) {
     if (!kind || kind === 'none') return '';
     const P = plus(typeof at === 'string' ? J[at] : at, (ex.equip && ex.equip.off) || [0, 0]);
     if (view === 'side') {
       if (kind === 'barbell' || kind === 'ez') {
         const r = kind === 'ez' ? 16 : 22;
-        return circle(P, r, COL.metal, ' opacity="0.92"') + `<circle cx="${f1(P[0])}" cy="${f1(P[1])}" r="${r - 7}" fill="none" stroke="#5d6d75" stroke-width="1.5"/>` + circle(P, 3.5, '#c9d1d5');
+        return circle(P, r, COL.metal, ' opacity="0.92"') + `<circle cx="${f1(P[0])}" cy="${f1(P[1])}" r="${r - 7}" fill="none" stroke="#4a555b" stroke-width="1.5"/>` + circle(P, 3.5, '#aab4b9');
       }
-      if (kind === 'dumbbell') return circle(P, 9, COL.metal) + circle(P, 2.5, '#c9d1d5');
+      if (kind === 'dumbbell') return circle(P, 9, COL.metal) + `<circle cx="${f1(P[0])}" cy="${f1(P[1])}" r="6" fill="none" stroke="#4a555b" stroke-width="1.2"/>` + circle(P, 2.5, '#aab4b9');
       if (kind === 'kettlebell') return kb(P);
       if (kind === 'ball') return circle(P, 11, '#8a6f5a') + line(plus(P, [-11, 0]), plus(P, [11, 0]), 1.2, '#6e5646');
       if (kind === 'handle') return line(plus(P, [-5, 0]), plus(P, [5, 0]), 4, COL.metal);
@@ -326,65 +391,71 @@ const Figura = (() => {
   function svgFigure(ex, u, opt = {}) {
     const stt = state(ex, u), J = stt.J, act = activations(ex, stt.tq);
     const view = ex.view || 'side';
-    const W = 13, Wa = 10, Wl = 13;
+    DEFS = []; GPRE = 'fg' + (++GID).toString(36) + '_';
+    const P = PROF, op = a => ` opacity="${(0.5 + 0.5 * a).toFixed(2)}"`;
     let s = '';
-    if (ex.floor !== false) s += line([20, FLOOR], [280, FLOOR], 2, COL.floor);
+    if (ex.floor !== false) {
+      // pavimento con ombra morbida sotto la figura
+      const xs = Object.values(J).filter(Array.isArray).map(p => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs);
+      s += line([20, FLOOR], [280, FLOOR], 1.5, COL.floor);
+      s += `<ellipse cx="${f1((x0 + x1) / 2)}" cy="${FLOOR + 1}" rx="${f1((x1 - x0) / 2 + 14)}" ry="4.5" fill="#24313a" opacity="0.1"/>`;
+    }
     s += props(ex.props, J, 'back');
+    const delt = Math.max(act.deltoide_ant || 0, act.deltoide_lat || 0, act.deltoide_post || 0);
     if (view === 'side') {
       // arti lontani (più chiari)
-      if (J.K2) s += line(J.H, J.K2, Wl, COL.far) + line(J.K2, J.A2, Wl - 2, COL.far) + line(J.A2, J.T2, 6, COL.far);
-      if (J.E2) s += line(J.S, J.E2, Wa, COL.far) + line(J.E2, J.W2, Wa - 2, COL.far);
+      if (J.K2) s += seg(J.H, J.K2, P.thigh, 'far') + seg(J.K2, J.A2, P.shank, 'far') + seg(mv(J.A2, (stt.p.ft2 ?? stt.p.ft ?? 90) + 180, L.heel), J.T2, P.foot, 'far');
+      if (J.E2) s += seg(J.S, J.E2, P.uarm, 'far') + seg(J.E2, J.W2, P.farm, 'far') + ball(J.W2, 3.6, 'far');
       // gambe, busto, testa
-      s += line(J.H, J.K, Wl, COL.body) + line(J.K, J.A, Wl - 2, COL.body) + line(J.heel, J.T, 6, COL.body);
-      s += line(J.H, J.S, 20, COL.body) + line(J.S, J.head, 7, COL.body) + circle(J.head, L.head, COL.head);
+      s += seg(J.K, J.A, P.shank) + seg(J.heel, J.T, P.foot) + seg(J.H, J.K, P.thigh);
+      s += seg(J.H, J.S, P.torso) + seg(J.S, mv(J.S, ang(...minus(J.head, J.S)), L.neck + 3), P.neck) + ball(J.head, L.head);
       // muscoli di busto e gambe
-      const hipBack = (() => { const d = unit(minus(J.S, J.H)); return plus(J.H, [d[1] * 7, -d[0] * 7]); })();
-      s += circle(hipBack, 9, act.glutei ? heat(act.glutei) : 'none', act.glutei > 0.08 ? ` opacity="${(0.45 + 0.55 * act.glutei).toFixed(2)}"` : '');
-      s += stripe(J.H, J.S, 20, 1, Math.max(act.addominali || 0, act.obliqui || 0), 0.08, 0.5) + stripe(J.H, J.S, 20, 1, act.pettorali, 0.55, 0.9);
-      s += stripe(J.H, J.S, 20, -1, act.erettori, 0.05, 0.42) + stripe(J.H, J.S, 20, -1, act.dorsali, 0.38, 0.8) + stripe(J.H, J.S, 20, -1, act.trapezio, 0.78, 1.05);
-      s += stripe(J.H, J.K, Wl, -1, act.quadricipiti) + stripe(J.H, J.K, Wl, 1, act.femorali) + stripe(J.K, J.A, Wl - 2, 1, act.polpacci, 0.1, 0.6);
+      s += musc(J.H, J.S, 11, -1, act.glutei, -0.14, 0.16);
+      s += musc(J.H, J.S, 8, 1, Math.max(act.addominali || 0, act.obliqui || 0), 0.08, 0.5) + musc(J.H, J.S, 11, 1, act.pettorali, 0.56, 0.92);
+      s += musc(J.H, J.S, 8, -1, act.erettori, 0.06, 0.44) + musc(J.H, J.S, 10.4, -1, act.dorsali, 0.38, 0.82) + musc(J.H, J.S, 8.2, -1, act.trapezio, 0.8, 1.06);
+      s += musc(J.H, J.K, 9, -1, act.quadricipiti) + musc(J.H, J.K, 9, 1, act.femorali) + musc(J.K, J.A, 7.4, 1, act.polpacci, 0.1, 0.62);
       // braccio in primo piano
-      s += line(J.S, J.E, Wa, COL.body) + line(J.E, J.W, Wa - 2, COL.body);
-      const delt = Math.max(act.deltoide_ant || 0, act.deltoide_lat || 0, act.deltoide_post || 0);
-      s += circle(J.S, 7.5, delt > 0.08 ? heat(delt) : COL.body, delt > 0.08 ? ` opacity="${(0.5 + 0.5 * delt).toFixed(2)}"` : '');
-      s += stripe(J.S, J.E, Wa, -1, act.bicipiti) + stripe(J.S, J.E, Wa, 1, act.tricipiti) + stripe(J.E, J.W, Wa - 2, -1, act.avambracci, 0.08, 0.75);
-      s += circle(J.W, 4, COL.body);
+      s += seg(J.S, J.E, P.uarm) + seg(J.E, J.W, P.farm);
+      s += musc(J.S, J.E, 6, -1, act.bicipiti) + musc(J.S, J.E, 6, 1, act.tricipiti) + musc(J.E, J.W, 4.8, -1, act.avambracci, 0.08, 0.75);
+      s += ball(J.S, 7.2) + (delt > 0.08 ? circle(J.S, 6.6, heat(delt), op(delt)) : '') + ball(J.W, 3.8);
     } else {
       const sec = view === 'section';
       const C = J.C;
       if (sec && ex.section === 'prone') {
-        s += line(plus(C, [-9, 8]), [C[0] - 12, FLOOR - 6], 12, COL.far) + line(plus(C, [9, 8]), [C[0] + 12, FLOOR - 6], 12, COL.far);
+        s += seg(plus(C, [-9, 8]), [C[0] - 12, FLOOR - 6], P.thighF, 'far') + seg(plus(C, [9, 8]), [C[0] + 12, FLOOR - 6], P.thighF, 'far');
       }
-      if (sec && ex.section !== 'prone') s += circle(J.head, L.head, COL.head);
+      if (sec && ex.section !== 'prone') s += ball(J.head, L.head);
       if (!sec) {
         // gambe
         if (J.Kr) for (const [H, K, A, side] of [[J.Hr, J.Kr, J.Ar, 1], [J.Hl, J.Kl, J.Al, -1]]) {
-          s += line(H, K, 15, COL.body) + line(K, A, 12, COL.body) + line(A, plus(A, [side * 5, 3]), 7, COL.body);
-          s += stripe(H, K, 15, 0, act.quadricipiti, 0.1, 0.9) + stripe(H, K, 15, side, act.adduttori, 0.05, 0.6);
+          const ft = plus(A, [side * 5, 3]);
+          s += `<ellipse cx="${f1(ft[0])}" cy="${f1(ft[1])}" rx="6.5" ry="3.6" fill="${grad(plus(ft, [0, -3.6]), plus(ft, [0, 3.6]), 'near')}" stroke="${COL.edge}" stroke-width="0.9"/>`;
+          s += seg(K, A, P.shankF) + seg(H, K, P.thighF);
+          s += musc(H, K, 8.6, 0, act.quadricipiti, 0.1, 0.9) + musc(H, K, 8.6, side, act.adduttori, 0.05, 0.6) + musc(K, A, 6.4, 0, act.polpacci, 0.08, 0.6);
         }
-        // busto
-        const top = J.top;
-        s += `<path d="M${f1(J.Sl[0] - 3)},${f1(J.Sl[1] - 2)} L${f1(J.Sr[0] + 3)},${f1(J.Sr[1] - 2)} L${f1(J.Hr[0] + 5)},${f1(J.Hr[1] + 6)} L${f1(J.Hl[0] - 5)},${f1(J.Hl[1] + 6)} Z" fill="${COL.body}" stroke="${COL.body}" stroke-width="6" stroke-linejoin="round"/>`;
+        // busto: spalle larghe, vita stretta
+        const top = J.top, T = (t, o) => loc(C, top, t, o);
+        const pts = [T(-0.07, 0), T(0.02, 11.5), T(0.34, 12), T(0.68, 15.5), T(0.9, 19), T(1.01, 15), T(1.05, 5), T(1.05, -5), T(1.01, -15), T(0.9, -19), T(0.68, -15.5), T(0.34, -12), T(0.02, -11.5)];
+        s += seg(top, mv(top, ang(...minus(J.head, top)), L.neck + 3), P.neck) + shape(smooth(pts), crossGrad(C, top, 18, 'near', 0.6), 'near');
         // offset delle zone muscolari ruotati insieme alla figura (plank laterale)
         const rr = (stt.p.rot || 0) * R, P2 = (b, v) => plus(b, [v[0] * Math.cos(rr) - v[1] * Math.sin(rr), v[0] * Math.sin(rr) + v[1] * Math.cos(rr)]);
-        const blob = (c, rx, ry, a) => (a > 0.08 ? `<ellipse cx="${f1(c[0])}" cy="${f1(c[1])}" rx="${rx}" ry="${ry}" fill="${heat(a)}" opacity="${(0.45 + 0.55 * a).toFixed(2)}"/>` : '');
-        s += blob(P2(top, [-8, 10]), 7, 6, act.pettorali) + blob(P2(top, [8, 10]), 7, 6, act.pettorali);
-        s += blob(P2(top, [-12, 30]), 4, 10, act.obliqui) + blob(P2(top, [12, 30]), 4, 10, act.obliqui);
-        s += blob(P2(top, [0, 32]), 5, 13, act.addominali) + blob(P2(J.Hr, [8, -2]), 4, 7, act.abduttori) + blob(P2(J.Hl, [-8, -2]), 4, 7, act.abduttori);
-        s += blob(P2(top, [-12, 4]), 5, 4, act.trapezio) + blob(P2(top, [12, 4]), 5, 4, act.trapezio);
-        s += line(top, J.head, 7, COL.body) + circle(J.head, L.head, COL.head);
+        const blob = (c, rx, ry, a) => (a > 0.08 ? `<ellipse cx="${f1(c[0])}" cy="${f1(c[1])}" rx="${rx}" ry="${ry}" fill="${heat(a)}"${op(a)}${rr ? ` transform="rotate(${f1(stt.p.rot)} ${f1(c[0])} ${f1(c[1])})"` : ''}/>` : '');
+        s += blob(P2(top, [-8, 10]), 7.5, 6, act.pettorali) + blob(P2(top, [8, 10]), 7.5, 6, act.pettorali);
+        s += blob(P2(top, [-12, 30]), 3.6, 10, act.obliqui) + blob(P2(top, [12, 30]), 3.6, 10, act.obliqui);
+        s += blob(P2(top, [0, 32]), 5, 13, act.addominali) + blob(P2(J.Hr, [8, -2]), 3.6, 7, act.abduttori) + blob(P2(J.Hl, [-8, -2]), 3.6, 7, act.abduttori);
+        s += blob(P2(top, [-11, 3]), 5.5, 3.6, act.trapezio) + blob(P2(top, [11, 3]), 5.5, 3.6, act.trapezio);
+        s += ball(J.head, L.head);
       } else {
-        s += `<ellipse cx="${f1(C[0])}" cy="${f1(C[1])}" rx="24" ry="12" fill="${COL.body}"/>`;
+        s += `<ellipse cx="${f1(C[0])}" cy="${f1(C[1])}" rx="24" ry="12" fill="${grad(plus(C, [0, -12]), plus(C, [0, 12]), 'near')}" stroke="${COL.edge}" stroke-width="0.9"/>`;
         const band = ex.section === 'prone' ? Math.max(act.trapezio || 0, act.dorsali || 0) : (act.pettorali || 0);
-        if (band > 0.08) s += `<ellipse cx="${f1(C[0])}" cy="${f1(C[1] - 3)}" rx="18" ry="6" fill="${heat(band)}" opacity="${(0.45 + 0.55 * band).toFixed(2)}"/>`;
-        if (ex.section === 'prone') s += circle(J.head, L.head, COL.head);
+        if (band > 0.08) s += `<ellipse cx="${f1(C[0])}" cy="${f1(C[1] - 3)}" rx="18" ry="6" fill="${heat(band)}"${op(band)}/>`;
+        if (ex.section === 'prone') s += ball(J.head, L.head);
       }
       // braccia
-      const delt = Math.max(act.deltoide_ant || 0, act.deltoide_lat || 0, act.deltoide_post || 0);
       for (const [S, E, Wr] of [[J.Sr, J.Er, J.Wr], [J.Sl, J.El, J.Wl]]) {
-        s += line(S, E, 10, COL.body) + line(E, Wr, 8, COL.body) + circle(Wr, 4, COL.body);
-        s += stripe(S, E, 10, 0, sec && ex.section === 'prone' ? act.tricipiti : act.bicipiti) + stripe(E, Wr, 8, 0, act.avambracci, 0.1, 0.75);
-        s += circle(S, 7, delt > 0.08 ? heat(delt) : COL.body, delt > 0.08 ? ` opacity="${(0.5 + 0.5 * delt).toFixed(2)}"` : '');
+        s += seg(S, E, P.uarm) + seg(E, Wr, P.farm) + ball(Wr, 3.8);
+        s += musc(S, E, 6, 0, sec && ex.section === 'prone' ? act.tricipiti : act.bicipiti) + musc(E, Wr, 4.8, 0, act.avambracci, 0.1, 0.75);
+        s += ball(S, 7) + (delt > 0.08 ? circle(S, 6.4, heat(delt), op(delt)) : '');
       }
     }
     if (ex.equip) s += equipment(ex.equip.kind, ex.equip.at || 'W', J, ex, view);
@@ -397,7 +468,7 @@ const Figura = (() => {
       s += line(P, B, 1.6, '#c0392b', ' opacity="0.8"') + circle(B, 2.2, '#c0392b', ' opacity="0.8"');
     }
     const vb = ex.vb || viewBox(ex);
-    return `<svg viewBox="${vb.join(' ')}" class="fig-svg" ${opt.width ? `width="${opt.width}"` : ''} xmlns="http://www.w3.org/2000/svg">${s}</svg>`;
+    return `<svg viewBox="${vb.join(' ')}" class="fig-svg" ${opt.width ? `width="${opt.width}"` : ''} xmlns="http://www.w3.org/2000/svg"><defs>${DEFS.join('')}</defs>${s}</svg>`;
   }
 
   // ---------------------------------------------------------------- mappa muscolare (fronte e retro)
