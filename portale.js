@@ -218,6 +218,21 @@
   // l'archivio esercizi è una costante globale di esercizi.js (non una proprietà di window)
   const LIST = typeof ESERCIZI !== 'undefined' ? ESERCIZI : (window.ESERCIZI || []);
   const EX = id => LIST.find(e => e.id === id);
+  // ---------------------------------------------------------------- carichi usati (solo su questo telefono, mai inviati online)
+  const LS_KG = 'portaleKg:';
+  const kgKey = () => { const s = sess(); return LS_KG + (s ? s.uid : ''); };
+  const kgAll = () => { try { return JSON.parse(localStorage.getItem(kgKey()) || '{}'); } catch (e) { return {}; } };
+  const kgStore = all => { try { localStorage.setItem(kgKey(), JSON.stringify(all)); return true; } catch (e) { return false; } };
+  const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const shortDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' });
+  function kgBox(k, key) {
+    const list = kgAll()[k] || [], last = list[list.length - 1], open = UI.open['kg' + key];
+    return `<div class="kg"><form class="kg-f" data-k="${esc(k)}"><label><small>I miei kg di oggi</small>
+        <input name="kg" inputmode="decimal" autocomplete="off" maxlength="30" placeholder="es. 12,5 oppure 40-42-45"></label><button class="btn small">Salva</button></form>
+      ${last ? `<button class="kg-last" data-act="fold" data-k="kg${key}"><span>Ultima volta: <b>${esc(last.kg)} kg</b> · ${shortDate(last.d)}</span><span>${list.length > 1 ? `storico (${list.length}) ` : ''}${open ? '−' : '+'}</span></button>` : ''}
+      ${open && list.length ? `<ul class="kg-h">${list.map((x, j) => ({ x, j })).reverse().map(({ x, j }) => `<li><span>${shortDate(x.d)}</span><b>${esc(x.kg)} kg</b><button data-act="kg-del" data-k="${esc(k)}" data-i="${j}" aria-label="Elimina">✕</button></li>`).join('')}</ul>` : ''}
+      <div class="kg-info">Salvati solo su questo telefono: non vengono inviati a nessuno.</div></div>`;
+  }
   function viewWorkout() {
     const w = current('scheda');
     if (!w) return '<div class="empty card">La scheda di allenamento non è ancora stata pubblicata.</div>';
@@ -236,6 +251,7 @@
         ${ex && Figura.views(ex).length > 1 ? `<div class="povs">${Figura.views(ex).map((v, j) => `<button class="pov ${(UI.pov[key] || 0) === j ? 'on' : ''}" data-act="pov" data-k="${key}" data-i="${j}">${esc(v.label)}</button>`).join('')}</div>` : ''}
         <div class="pres">${it.perSet && it.perSet.length ? cell('Serie', String(it.perSet.length)) : cell('Serie', it.sets)}${it.perSet && it.perSet.length ? '' : cell(it.kind === 'iso' ? 'Tenuta' : 'Ripetizioni', it.reps)}${cell('Recupero', it.rest)}${it.perSet && it.perSet.length ? '' : cell('Carico', it.load) + cell('RPE', it.rpe)}</div>
         ${ps}
+        ${it.kind === 'iso' || it.kind === 'mob' ? '' : kgBox(it.exId || it.n, key)}
         ${it.tech ? `<div class="tech"><b>${esc(it.tech)}</b>${it.techText ? `<div>${esc(it.techText)}</div>` : ''}</div>` : ''}
         ${it.note ? `<div class="note">${nl(it.note)}</div>` : ''}
         <button class="fold-h small" data-act="fold" data-k="ex${key}">Come si esegue<span>${UI.open['ex' + key] ? '−' : '+'}</span></button>
@@ -346,6 +362,13 @@
     menu: () => { UI.open.menu = !UI.open.menu; render(); },
     logout: () => { logout(); UI.open = {}; UI.declined = UI.showPrivacy = UI.showVersions = false; UI.err = ''; render(); },
     reload: async () => { UI.open.menu = false; DATA = null; render(); await load(); render(); },
+    'kg-del': el => {
+      if (!confirm('Eliminare questo carico dallo storico?')) return;
+      const all = kgAll(), l = all[el.dataset.k] || [];
+      l.splice(Number(el.dataset.i), 1);
+      if (!l.length) delete all[el.dataset.k];
+      kgStore(all); render();
+    },
     pov: el => { UI.pov[el.dataset.k] = Number(el.dataset.i) || 0; render(); },
     'toggle-anim': el => { const k = el.dataset.ex + el.closest('.ex').querySelector('.lab').textContent; paused.has(k) ? paused.delete(k) : paused.add(k); },
     versions: async () => {
@@ -379,6 +402,16 @@
   });
   $app.addEventListener('submit', async ev => {
     ev.preventDefault();
+    if (ev.target.classList.contains('kg-f')) {
+      const v = String(new FormData(ev.target).get('kg') || '').trim().replace(/\s+/g, ' ').replace(/\s*kg$/i, '');
+      if (!/\d/.test(v)) return;
+      const k = ev.target.dataset.k, all = kgAll(), l = all[k] || (all[k] = []), d = todayISO();
+      if (l.length && l[l.length - 1].d === d) l[l.length - 1].kg = v; else l.push({ d, kg: v });
+      if (l.length > 100) l.splice(0, l.length - 100);
+      if (!kgStore(all)) alert('Spazio esaurito sul telefono: impossibile salvare.');
+      render();
+      return;
+    }
     const f = new FormData(ev.target);
     UI.err = UI.msg = ''; UI.busy = true; render();
     try {
