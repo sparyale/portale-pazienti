@@ -47,8 +47,10 @@ const Figura = (() => {
   function poseAt(ex, u) {
     const F = ex.frames, n = F.length - 1;
     const s = u < 0.5 ? u * 2 : 2 - u * 2;
-    const x = Math.min(n - 1e-9, s * n), i = Math.floor(x);
-    return { p: mix(F[i], F[i + 1], ease(x - i)), s };
+    // accelerazione e frenata solo all'inizio e alla fine dell'intero movimento: le pose intermedie
+    // sono punti di passaggio, non soste (es. lento avanti: un'unica alzata)
+    const x = Math.min(n - 1e-9, ease(s) * n), i = Math.floor(x);
+    return { p: mix(F[i], F[i + 1], x - i), s };
   }
 
   // cinematica inversa a due segmenti: radice P, punto da raggiungere T, verso di piegatura sgn (+1 / -1)
@@ -103,7 +105,7 @@ const Figura = (() => {
   function solveFront(ex, p) {
     const sec = ex.view === 'section';
     const J = { C: [0, 0] };
-    const top = sec ? [0, 0] : mv(J.C, p.t || 0, L.torso);
+    const top = sec ? [0, 0] : mv(J.C, p.t || 0, L.torso * (p.tS ?? 1));
     J.top = top;
     J.Sr = plus(top, sec ? [19, -2] : [L.shW, 0]); J.Sl = plus(top, sec ? [-19, -2] : [-L.shW, 0]);
     J.Hr = [L.hipW, 0]; J.Hl = [-L.hipW, 0];
@@ -123,7 +125,7 @@ const Figura = (() => {
       const r = ik(J.Sr, T, ul, L.farm, p.eb ?? 1), l = ik(J.Sl, [2 * cx - T[0], T[1]], ul, L.farm, -(p.eb ?? 1));
       J.Er = r.J; J.Wr = r.T; J.El = l.J; J.Wl = l.T;
     }
-    J.head = sec ? plus(J.C, ex.section === 'prone' ? [0, -12] : [0, -15]) : mv(J.top, p.t || 0, L.neck + L.head);
+    J.head = sec ? plus(J.C, ex.section === 'prone' ? [0, -12] : [0, -15]) : mv(J.top, p.t || 0, (L.neck + L.head) * (p.hS ?? 1));
     Object.assign(J, { S: J.Sr, E: J.Er, W: J.Wr, H: J.Hr, K: J.Kr, A: J.Ar });
     return J;
   }
@@ -171,7 +173,7 @@ const Figura = (() => {
   function state(ex, u) {
     const { p, s } = poseAt(ex, u);
     const J = solve(ex, p);
-    return { u, s, p, J, tq: torques(ex, J, s) };
+    return { u, s, p, J, tq: ex.base ? {} : torques(ex, J, s) }; // le viste aggiuntive prendono i carichi da quella principale
   }
   // statistiche sull'intero ciclo (memorizzate per esercizio)
   const cache = new Map();
@@ -314,6 +316,12 @@ const Figura = (() => {
     const P = plus(typeof at === 'string' ? J[at] : at, (ex.equip && ex.equip.off) || [0, 0]);
     if (view === 'side') {
       if (kind === 'barbell' || kind === 'ez') return plateSide(P, kind === 'ez' ? 16 : 22);
+      if (kind === 'dumbbell' && ex.equip.grip === 'neutral') {
+        const d = unit(minus(P, J.E)), n = [-d[1], d[0]];
+        const end = k => plus(P, [n[0] * 10 * k, n[1] * 10 * k]);
+        const plate = k => line(plus(end(k), [-d[0] * 7, -d[1] * 7]), plus(end(k), [d[0] * 7, d[1] * 7]), 5, COL.metal);
+        return line(end(-1), end(1), 3, COL.metal) + plate(-1) + plate(1);
+      }
       if (kind === 'dumbbell') return circle(P, 9, COL.metal) + `<circle cx="${f1(P[0])}" cy="${f1(P[1])}" r="6" fill="none" stroke="#4a555b" stroke-width="1.2"/>` + circle(P, 2.5, '#aab4b9');
       if (kind === 'kettlebell') return kb(P);
       if (kind === 'ball') return circle(P, 11, '#8a6f5a') + line(plus(P, [-11, 0]), plus(P, [11, 0]), 1.2, '#6e5646');
@@ -331,6 +339,11 @@ const Figura = (() => {
       if (kind === 'latbar') return `<path d="M${f1(x0)},${f1(y + 7)} L${f1(x0 + 14)},${f1(y)} L${f1(x1 - 14)},${f1(y)} L${f1(x1)},${f1(y + 7)}" fill="none" stroke="${COL.metal}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`;
       const pl = x => `<rect x="${f1(x - 4.5)}" y="${f1(y - 20)}" width="9" height="40" rx="2" fill="${COL.metal}" stroke="#4a555b" stroke-width="1"/>`;
       return line([x0 - 6, y], [x1 + 6, y], 3.4, COL.metal) + pl(x0 + 4) + pl(x1 - 4);
+    }
+    if (kind === 'dumbbell' && ex.equip.grip === 'neutral') {
+      // presa neutra vista di fronte: il manubrio si vede di testa
+      const db = W => circle(W, 8, COL.metal) + `<circle cx="${f1(W[0])}" cy="${f1(W[1])}" r="5" fill="none" stroke="#4a555b" stroke-width="1.1"/>` + circle(W, 2, '#aab4b9');
+      return db(Wr) + db(Wl);
     }
     if (kind === 'dumbbell') {
       const db = W => line(plus(W, [-8, 0]), plus(W, [8, 0]), 3, COL.metal) + `<rect x="${f1(W[0] - 11)}" y="${f1(W[1] - 7)}" width="5" height="14" rx="1.5" fill="${COL.metal}"/><rect x="${f1(W[0] + 6)}" y="${f1(W[1] - 7)}" width="5" height="14" rx="1.5" fill="${COL.metal}"/>`;
@@ -490,9 +503,12 @@ const Figura = (() => {
         // offset delle zone muscolari ruotati insieme alla figura (plank laterale)
         const rr = (stt.p.rot || 0) * R, P2 = (b, v) => plus(b, [v[0] * Math.cos(rr) - v[1] * Math.sin(rr), v[0] * Math.sin(rr) + v[1] * Math.cos(rr)]);
         const blob = (c, rx, ry, a) => (a > 0.08 ? `<ellipse cx="${f1(c[0])}" cy="${f1(c[1])}" rx="${rx}" ry="${ry}" fill="${heat(a)}"${op(a)}${rr ? ` transform="rotate(${f1(stt.p.rot)} ${f1(c[0])} ${f1(c[1])})"` : ''}/>` : '');
-        s += blob(P2(top, [-8, 10]), 7.5, 6, act.pettorali) + blob(P2(top, [8, 10]), 7.5, 6, act.pettorali);
-        s += blob(P2(top, [-12, 30]), 3.6, 10, act.obliqui) + blob(P2(top, [12, 30]), 3.6, 10, act.obliqui);
-        s += blob(P2(top, [0, 32]), 5, 13, act.addominali) + blob(P2(J.Hr, [8, -2]), 3.6, 7, act.abduttori) + blob(P2(J.Hl, [-8, -2]), 3.6, 7, act.abduttori);
+        const tv = (stt.p.tS ?? 1) < 0.6; // vista dall'alto: si vedono solo spalle e petto
+        s += blob(P2(top, [-8, tv ? 7 : 10]), 7.5, tv ? 4.5 : 6, act.pettorali) + blob(P2(top, [8, tv ? 7 : 10]), 7.5, tv ? 4.5 : 6, act.pettorali);
+        if (!tv) {
+          s += blob(P2(top, [-12, 30]), 3.6, 10, act.obliqui) + blob(P2(top, [12, 30]), 3.6, 10, act.obliqui);
+          s += blob(P2(top, [0, 32]), 5, 13, act.addominali) + blob(P2(J.Hr, [8, -2]), 3.6, 7, act.abduttori) + blob(P2(J.Hl, [-8, -2]), 3.6, 7, act.abduttori);
+        }
         s += blob(P2(top, [-11, 3]), 5.5, 3.6, act.trapezio) + blob(P2(top, [11, 3]), 5.5, 3.6, act.trapezio);
       } else {
         const torso = `<ellipse cx="${f1(C[0])}" cy="${f1(C[1])}" rx="24" ry="12" fill="${grad(plus(C, [0, -12]), plus(C, [0, 12]), 'near')}" data-k="${COL.edge}"/>`;
