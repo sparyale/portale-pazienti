@@ -112,8 +112,12 @@
   }
 
   // ---------------------------------------------------------------- tema dello studio
+  // i colori dello studio (impostati nel gestionale) si ricordano sul telefono, così anche la schermata di accesso li usa
+  const LS_THEME = 'portaleTema';
   function theme() {
-    const st = (DATA && DATA.studio) || {};
+    let st = (DATA && DATA.studio) || {};
+    if (st.accent || st.accentDark) { try { localStorage.setItem(LS_THEME, JSON.stringify({ accent: st.accent, accentDark: st.accentDark })); } catch (e) { /* niente */ } }
+    else { try { st = JSON.parse(localStorage.getItem(LS_THEME) || '{}'); } catch (e) { st = {}; } }
     const r = document.documentElement.style;
     if (st.accent) r.setProperty('--accent', st.accent);
     if (st.accentDark) { r.setProperty('--accent-dark', st.accentDark); document.querySelector('meta[name=theme-color]').content = st.accentDark; }
@@ -165,6 +169,26 @@
   // ---------------------------------------------------------------- dieta
   const DOW = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
   const qty = x => `<b>${esc(x.q)}</b>${x.n ? (x.sep === ' di ' ? ' di ' : ' ') + esc(x.n) : ''}`;
+  // kcal medie e torta dei macronutrienti (solo se il professionista ha scelto di mostrarli a questo paziente)
+  function summary(d) {
+    if (!d.kcal && !d.macro) return '';
+    let pie = '';
+    if (d.macro) {
+      const R = 52, C = 60; let a0 = -Math.PI / 2;
+      const pt = a => `${(C + R * Math.cos(a)).toFixed(2)},${(C + R * Math.sin(a)).toFixed(2)}`;
+      const slices = d.macro.parts.map(p => {
+        const frac = p.pct / 100, a1 = a0 + frac * 2 * Math.PI, mid = (a0 + a1) / 2;
+        const path = frac >= 0.999 ? `<circle cx="${C}" cy="${C}" r="${R}" fill="${esc(p.color)}"/>`
+          : `<path d="M${C},${C} L${pt(a0)} A${R},${R} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)} Z" fill="${esc(p.color)}" stroke="#fff" stroke-width="1.5"/>`;
+        const lbl = frac > 0.07 ? `<text x="${(C + R * 0.6 * Math.cos(mid)).toFixed(1)}" y="${(C + R * 0.6 * Math.sin(mid) + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${Math.round(p.pct)}%</text>` : '';
+        a0 = a1; return path + lbl;
+      }).join('');
+      pie = `<div><div class="macro-h">Macronutrienti (media giornaliera)</div><div class="macro"><svg viewBox="0 0 120 120" aria-hidden="true">${slices}</svg>
+        <table>${d.macro.parts.map(p => `<tr><td><span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.label)}</td><td class="r"><b>${esc(String(p.pct).replace('.', ','))}%</b></td><td class="r">${esc(p.gDay)} g</td></tr>`).join('')}
+        <tr><td><span class="pdot" style="background:#5aa469"></span>Fibre</td><td></td><td class="r">${esc(d.macro.fibreDay)} g</td></tr></table></div></div>`;
+    }
+    return `<section class="card summary">${d.kcal ? `<div class="kcal-box"><small>Apporto calorico medio giornaliero</small><b>${esc(Number(d.kcal).toLocaleString('it-IT'))}<span>kcal</span></b></div>` : ''}${pie}</section>`;
+  }
   function viewDiet() {
     const d = current('dieta');
     if (!d) return '<div class="empty card">La dieta non è ancora stata pubblicata.</div>';
@@ -181,7 +205,8 @@
           ${(it.comps || []).map(c => `<div class="comp">· ${qty(c)}</div>`).join('')}
           ${(it.alts || []).length ? `<div class="alts"><span class="opp">oppure</span>${it.alts.map(a => `<div class="alt">${qty(a)}${a.note ? ` <i>(${esc(a.note)})</i>` : ''}</div>`).join('')}</div>` : ''}</div>`).join('')}</section>`).join('') : '';
     const fold = (k, title, html) => `<section class="card fold"><button class="fold-h" data-act="fold" data-k="${k}">${title}<span>${UI.open[k] ? '−' : '+'}</span></button>${UI.open[k] ? `<div class="fold-b">${html}</div>` : ''}</section>`;
-    return `<div class="titlebar"><h1>${esc(d.title)}</h1><div class="sub">${esc(itDate(d.date))}${d.kcal ? ` · circa ${esc(d.kcal)} kcal al giorno` : ''}</div></div>
+    return `<div class="titlebar"><h1>${esc(d.title)}</h1><div class="sub">${esc(itDate(d.date))}</div></div>
+      ${summary(d)}
       <div class="chips">${chips}</div>
       ${meals}
       ${d.intro ? fold('intro', 'Indicazioni generali', `<div class="text">${nl(d.intro)}</div>`) : ''}
@@ -269,7 +294,7 @@
   }
 
   function render() {
-    if (!sess()) { $app.innerHTML = UI.forgot ? viewForgot() : viewLogin(); return; }
+    if (!sess()) { theme(); $app.innerHTML = UI.forgot ? viewForgot() : viewLogin(); return; }
     if (!DATA) { $app.innerHTML = '<div class="loading">Caricamento…</div>'; return; }
     theme();
     let body;
