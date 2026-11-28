@@ -21,6 +21,8 @@
   const ERR = {
     INVALID_LOGIN_CREDENTIALS: 'Email o password non corrette.', INVALID_PASSWORD: 'Email o password non corrette.', EMAIL_NOT_FOUND: 'Email o password non corrette.',
     INVALID_EMAIL: 'Indirizzo email non valido.', USER_DISABLED: 'Account disattivato: contatta il tuo professionista.',
+    EXPIRED_OOB_CODE: 'Il link è scaduto: richiedine uno nuovo.', INVALID_OOB_CODE: 'Il link non è valido o è già stato usato: richiedine uno nuovo.',
+    WEAK_PASSWORD: 'Password troppo debole.', PASSWORD_DOES_NOT_MEET_REQUIREMENTS: 'La password non rispetta i requisiti richiesti.',
     TOO_MANY_ATTEMPTS_TRY_LATER: 'Troppi tentativi: riprova tra qualche minuto.', PERMISSION_DENIED: 'Accesso non autorizzato.', NOT_FOUND: 'Non ci sono ancora contenuti pubblicati per te.',
   };
   const human = e => { const m = String((e && e.message) || e); return ERR[m.split(' ')[0].split(':')[0]] || m; };
@@ -148,6 +150,62 @@
         ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}${UI.msg ? `<div class="ok">${esc(UI.msg)}</div>` : ''}
         <button class="btn primary" ${UI.busy ? 'disabled' : ''}>Invia il link</button></form>
       <button class="link" data-act="back-login">‹ Torna all'accesso</button></div></div>`;
+  }
+
+  // ---------------------------------------------------------------- scelta della password (link ricevuto via email)
+  // regole: almeno 8 caratteri, una maiuscola, un numero e un simbolo
+  const PW_RULES = [
+    ['len', 'Almeno 8 caratteri', v => v.length >= 8],
+    ['up', 'Una lettera maiuscola', v => /\p{Lu}/u.test(v)],
+    ['num', 'Un numero', v => /\d/.test(v)],
+    ['sym', 'Un simbolo (es. ! ? @ # . - _)', v => /[^\p{L}\d\s]/u.test(v)],
+  ];
+  const pwOk = v => PW_RULES.every(r => r[2](v));
+  function viewReset() {
+    const R = UI.reset;
+    if (R.done) {
+      return `<div class="login"><div class="login-card"><div class="brand-big">Password impostata</div>
+        <div class="ok">La tua nuova password è attiva.</div>
+        <button class="btn primary" data-act="reset-close">Vai all'accesso</button></div></div>`;
+    }
+    if (R.bad) {
+      return `<div class="login"><div class="login-card"><div class="brand-big">Link non valido</div>
+        <div class="err">${esc(R.bad)}</div>
+        <button class="btn primary" data-act="reset-new">Richiedi un nuovo link</button></div></div>`;
+    }
+    if (!R.email) return '<div class="loading">Verifica del link…</div>';
+    return `<div class="login"><div class="login-card">
+      <div class="brand-big">Scegli la password</div>
+      <div class="sub">Account: <b>${esc(R.email)}</b></div>
+      <form id="f-reset" autocomplete="on">
+        <input type="email" name="username" value="${esc(R.email)}" autocomplete="username" hidden>
+        <label>Nuova password<input type="password" name="pw" autocomplete="new-password" required maxlength="128"></label>
+        <ul class="pw-rules">${PW_RULES.map(r => `<li data-r="${r[0]}">${esc(r[1])}</li>`).join('')}</ul>
+        <label>Ripeti la password<input type="password" name="pw2" autocomplete="new-password" required maxlength="128"></label>
+        <div class="pw-match" hidden>Le due password non coincidono</div>
+        <label class="pw-show"><input type="checkbox" name="show"> Mostra password</label>
+        ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}
+        <button class="btn primary" ${UI.busy ? 'disabled' : ''}>${UI.busy ? 'Salvataggio…' : 'Salva la password'}</button>
+      </form></div></div>`;
+  }
+  // controllo mentre si scrive (senza ridisegnare la pagina, così non si perde il cursore)
+  function pwCheck(form) {
+    const v = form.pw.value, v2 = form.pw2.value;
+    form.pw.type = form.pw2.type = form.show.checked ? 'text' : 'password';
+    for (const r of PW_RULES) form.querySelector(`[data-r="${r[0]}"]`).classList.toggle('on', r[2](v));
+    form.querySelector('.pw-match').hidden = !v2 || v === v2;
+  }
+  // il link dell'email arriva qui con ?mode=resetPassword&oobCode=…
+  async function startReset() {
+    const q = new URLSearchParams(location.search);
+    if (q.get('mode') !== 'resetPassword' || !q.get('oobCode')) return false;
+    UI.reset = { code: q.get('oobCode'), email: null };
+    history.replaceState(null, '', location.pathname); // il codice non resta nella barra né nella cronologia
+    render();
+    try { UI.reset.email = (await post(`${ID}resetPassword?key=${CFG.apiKey}`, { oobCode: UI.reset.code })).email; }
+    catch (e) { UI.reset.bad = String(e.message) === 'OFFLINE' ? 'Nessuna connessione: riapri il link quando sei online.' : human(e); }
+    render();
+    return true;
   }
 
   function header() {
@@ -416,6 +474,7 @@
   }
 
   function render() {
+    if (UI.reset) { theme(); $app.innerHTML = viewReset(); return; }
     if (!sess()) { theme(); $app.innerHTML = UI.forgot ? viewForgot() : viewLogin(); return; }
     if (!DATA) { $app.innerHTML = '<div class="loading">Caricamento…</div>'; return; }
     theme();
@@ -461,6 +520,8 @@
   // ---------------------------------------------------------------- eventi
   const actions = {
     forgot: () => { UI.forgot = true; UI.err = UI.msg = ''; render(); },
+    'reset-close': () => { UI.reset = null; UI.forgot = false; UI.err = UI.msg = ''; render(); },
+    'reset-new': () => { UI.reset = null; UI.forgot = true; UI.err = UI.msg = ''; render(); },
     'back-login': () => { UI.forgot = false; UI.err = UI.msg = ''; render(); },
     view: el => { UI.view = el.dataset.v; UI.open.menu = false; render(); window.scrollTo(0, 0); },
     day: el => { UI.day = Number(el.dataset.i); render(); },
@@ -555,6 +616,7 @@
   });
   // allenamento in corso: kg, ripetizioni e note si salvano mentre si scrive (senza ridisegnare la pagina)
   $app.addEventListener('input', ev => {
+    if (ev.target.form && ev.target.form.id === 'f-reset') { pwCheck(ev.target.form); return; }
     const k = ev.target.dataset && ev.target.dataset.run, r = getRun();
     if (!k || !r) return;
     if (k === 'note') r.note = ev.target.value.slice(0, 1000);
@@ -574,9 +636,25 @@
       return;
     }
     const f = new FormData(ev.target);
+    if (ev.target.id === 'f-reset') {
+      // controllo prima dell'invio, senza ridisegnare (le password scritte restano nei campi)
+      const pw = String(f.get('pw') || ''), m = !pwOk(pw) ? 'La password deve avere almeno 8 caratteri, una maiuscola, un numero e un simbolo.' : pw !== f.get('pw2') ? 'Le due password non coincidono.' : '';
+      if (m) {
+        let e = ev.target.querySelector('.err');
+        if (!e) { e = document.createElement('div'); e.className = 'err'; ev.target.querySelector('button').before(e); }
+        e.textContent = m;
+        return;
+      }
+    }
     UI.err = UI.msg = ''; UI.busy = true; render();
     try {
-      if (ev.target.id === 'f-login') {
+      if (ev.target.id === 'f-reset') {
+        const pw = String(f.get('pw') || ''), pw2 = String(f.get('pw2') || '');
+        if (!pwOk(pw)) throw new Error('La password deve avere almeno 8 caratteri, una maiuscola, un numero e un simbolo.');
+        if (pw !== pw2) throw new Error('Le due password non coincidono.');
+        await post(`${ID}resetPassword?key=${CFG.apiKey}`, { oobCode: UI.reset.code, newPassword: pw });
+        logout(); DATA = null; UI.reset.done = true;
+      } else if (ev.target.id === 'f-login') {
         await login(String(f.get('email')).trim(), String(f.get('password')));
         UI.busy = false; render(); await load();
       } else if (ev.target.id === 'f-consent') {
@@ -594,5 +672,5 @@
 
   // ---------------------------------------------------------------- avvio
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  (async () => { render(); if (sess()) { await load(); render(); } })();
+  (async () => { if (await startReset()) return; render(); if (sess()) { await load(); render(); } })();
 })();

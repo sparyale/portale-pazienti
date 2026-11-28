@@ -183,3 +183,14 @@ table.ps th { font-size: 12px; color: var(--sub); font-weight: 600; }
 .dia-ex { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .dia-ex b { text-align: right; }
 main { padding-bottom: 140px; }
+
+/* scelta della password */
+.pw-rules { list-style: none; margin: -2px 0 10px; padding: 0; font-size: 13px; color: var(--sub); }
+.pw-rules li { padding: 2px 0 2px 22px; position: relative; }
+.pw-rules li::before { content: '○'; position: absolute; left: 4px; }
+.pw-rules li.on { color: var(--ok); }
+.pw-rules li.on::before { content: '✓'; font-weight: 700; }
+.pw-match { color: var(--err); font-size: 13px; margin: -4px 0 8px; }
+.pw-match[hidden] { display: none; }
+.pw-show { display: flex !important; align-items: center; gap: 8px; font-size: 14px; color: var(--sub); }
+.pw-show input { width: auto !important; margin: 0; }
