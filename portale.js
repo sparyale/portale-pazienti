@@ -233,6 +233,110 @@
       ${open && list.length ? `<ul class="kg-h">${list.map((x, j) => ({ x, j })).reverse().map(({ x, j }) => `<li><span>${shortDate(x.d)}</span><b>${esc(x.kg)} kg</b><button data-act="kg-del" data-k="${esc(k)}" data-i="${j}" aria-label="Elimina">✕</button></li>`).join('')}</ul>` : ''}
       <div class="kg-info">Salvati solo su questo telefono: non vengono inviati a nessuno.</div></div>`;
   }
+  // ---------------------------------------------------------------- diario degli allenamenti (solo su questo telefono, mai inviato online)
+  const LS_DIARY = 'portaleDiario:', LS_RUN = 'portaleInCorso:', LS_MODE = 'portaleModo:';
+  const uidKey = k => { const s = sess(); return k + (s ? s.uid : ''); };
+  const lsGet = (k, def) => { try { const v = localStorage.getItem(uidKey(k)); return v ? JSON.parse(v) : def; } catch (e) { return def; } };
+  const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(uidKey(k)); else localStorage.setItem(uidKey(k), JSON.stringify(v)); return true; } catch (e) { return false; } };
+  const diaryOn = () => lsGet(LS_MODE, 'diario') === 'diario';
+  const diary = () => lsGet(LS_DIARY, []);
+  let RUN; // allenamento in corso (copia anche sul telefono, così sopravvive a schermo bloccato o ricarica)
+  const getRun = () => (RUN === undefined ? (RUN = lsGet(LS_RUN, null)) : RUN);
+  const saveRun = () => lsSet(LS_RUN, RUN);
+  const noKg = it => it.kind === 'iso' || it.kind === 'mob';
+  const hhmm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const mmss = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  const dur = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+  // recupero scritto nella scheda: 90", 2', 1'30", 2 min
+  const restSec = r => {
+    const s = String(r || '').replace(',', '.'), re = /(\d+(?:\.\d+)?)\s*(?:['’′]|min)/i;
+    const m = s.match(re), x = s.replace(re, '').match(/(\d+)/);
+    return Math.min(600, Math.round((m ? parseFloat(m[1]) * 60 : 0) + (x ? parseInt(x[1], 10) : 0)));
+  };
+  // ultime serie registrate per un esercizio (dal diario, poi dai kg segnati al volo)
+  function lastSets(exId) {
+    for (const s of diary()) { const it = s.items.find(x => x.exId === exId); if (it && it.sets.length) return it.sets; }
+    const q = (kgAll()[exId] || []).slice(-1)[0];
+    return q ? q.kg.split(/\s*[-–/]\s*/).map(kg => ({ kg, reps: '' })) : null;
+  }
+  function startRun(w, di) {
+    const day = w.days[di];
+    RUN = {
+      start: Date.now(), title: w.title, day: day.name, wDay: di, note: '',
+      items: day.items.map(it => {
+        const n = Math.max(1, Math.min(10, (it.perSet && it.perSet.length) || parseInt(it.sets, 10) || 3));
+        return { exId: it.exId, n: it.n, lab: it.lab, kind: it.kind || '', rest: it.rest || '',
+          goal: `${it.perSet && it.perSet.length ? it.perSet.map(x => x.reps).join('-') : `${n} × ${it.reps || '–'}`}${it.load ? ' · ' + it.load : ''}${it.rest ? ' · recupero ' + it.rest : ''}`,
+          sets: Array.from({ length: n }, (_, j) => ({ kg: '', reps: '', done: false, tr: String((it.perSet && it.perSet[j] && it.perSet[j].reps) || it.reps || ''), tk: String((it.perSet && it.perSet[j] && it.perSet[j].load) || it.load || '').replace(/\s*kg$/i, '') })) };
+      }),
+    };
+    saveRun(); UI.runOpen = true; keepAwake(true);
+  }
+  // schermo sempre acceso durante l'allenamento (dove il telefono lo permette)
+  let wake = null;
+  async function keepAwake(on) {
+    try { if (on && !wake && navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); if (!on && wake) { await wake.release(); wake = null; } } catch (e) { wake = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && getRun() && UI.runOpen) { wake = null; keepAwake(true); } });
+  // cronometro dell'allenamento e conto alla rovescia del recupero
+  setInterval(() => {
+    const r = getRun(), c = document.getElementById('run-clock');
+    if (r && c) c.textContent = mmss((Date.now() - r.start) / 1000);
+    const b = document.getElementById('rest');
+    if (!b) return;
+    if (!UI.rest) { b.hidden = true; return; }
+    const left = Math.ceil((UI.rest.end - Date.now()) / 1000);
+    b.hidden = false;
+    if (left > 0) b.querySelector('b').textContent = mmss(left);
+    else if (!UI.rest.over) { UI.rest.over = true; b.classList.add('over'); b.querySelector('span').textContent = 'Recupero finito: prossima serie!'; b.querySelector('b').textContent = ''; try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* niente */ } }
+    else if (left < -6) { UI.rest = null; b.hidden = true; b.classList.remove('over'); }
+  }, 500);
+
+  function viewRun() {
+    const r = getRun();
+    const cards = r.items.map((x, i) => {
+      const last = lastSets(x.exId), lk = noKg(x);
+      const rows = x.sets.map((s, j) => {
+        const pk = (last && last[j] && last[j].kg) || (j && x.sets[j - 1].kg) || s.tk, pr = (last && last[j] && last[j].reps) || s.tr;
+        return `<tr class="${s.done ? 'done' : ''}"><td>${j + 1}</td>
+          ${lk ? '' : `<td><input inputmode="decimal" data-run="${i}:${j}:kg" value="${esc(s.kg)}" placeholder="${esc(pk)}" maxlength="8"></td>`}
+          <td><input inputmode="${lk ? 'text' : 'numeric'}" data-run="${i}:${j}:reps" value="${esc(s.reps)}" placeholder="${esc(pr)}" maxlength="10"></td>
+          <td><button class="tick ${s.done ? 'on' : ''}" data-act="run-set" data-i="${i}" data-j="${j}" aria-label="Serie fatta">✓</button></td></tr>`;
+      }).join('');
+      const lastTxt = last ? last.filter(s => s.kg || s.reps).map(s => (s.kg ? `${esc(s.kg)}${s.reps ? '×' + esc(s.reps) : ' kg'}` : esc(s.reps))).join(' · ') : '';
+      return `<section class="card run-ex"><div class="ex-h"><span class="lab">${esc(x.lab)}</span><div><h3>${esc(x.n)}</h3><div class="sub">${esc(x.goal)}</div></div></div>
+        ${lastTxt ? `<div class="run-last">Ultima volta: ${lastTxt}</div>` : ''}
+        <table class="run-t"><tr><th>Serie</th>${lk ? '' : '<th>Kg</th>'}<th>${x.kind === 'iso' ? 'Tenuta' : 'Rip.'}</th><th></th></tr>${rows}</table>
+        <div class="run-more"><button class="btn small" data-act="run-add" data-i="${i}">+ Serie</button>${x.sets.length > 1 ? `<button class="btn small" data-act="run-rem" data-i="${i}">− Serie</button>` : ''}</div></section>`;
+    }).join('');
+    const done = r.items.reduce((a, x) => a + x.sets.filter(s => s.done).length, 0), tot = r.items.reduce((a, x) => a + x.sets.length, 0);
+    return `<div class="titlebar run-h"><div><h1>${esc(r.day)}</h1><div class="sub">${esc(r.title)} · iniziato alle ${hhmm(r.start)}</div></div><div class="clock" id="run-clock">${mmss((Date.now() - r.start) / 1000)}</div></div>
+      <div class="run-prog"><div style="width:${tot ? Math.round(done / tot * 100) : 0}%"></div></div>
+      <div class="hint">Scrivi kg e ripetizioni e tocca ✓ quando finisci la serie: se lasci vuoto vale il valore in grigio (l'ultima volta o la scheda). Parte il recupero.</div>
+      ${cards}
+      <div class="card"><label class="run-note"><small>Note sull'allenamento (facoltative)</small><textarea data-run="note" rows="2" placeholder="Es. stanco, dolore al ginocchio, ottimo pump…">${esc(r.note)}</textarea></label></div>
+      <div class="row-btns"><button class="btn primary" data-act="run-end">Termina e salva nel diario</button><button class="btn" data-act="run-hide">‹ Torna alla scheda</button></div>
+      <div class="row-btns"><button class="btn danger" data-act="run-cancel">Annulla allenamento</button></div>
+      <div id="rest" class="rest" hidden><span>Recupero</span><b></b><button data-act="rest-skip">Salta</button></div>`;
+  }
+  function viewDiary() {
+    const list = diary();
+    const body = !list.length ? '<div class="empty card">Nessun allenamento nel diario. Dalla scheda premi “Inizia allenamento”: alla fine lo trovi qui.</div>'
+      : list.map((s, i) => `<section class="card dia"><div class="dia-h"><div><b>${esc(s.day)}</b> · ${esc(itDate(s.d))}<div class="sub">${esc(s.title)} · ${hhmm(s.start)} · ${dur(s.end - s.start)}</div></div><button class="x" data-act="dia-del" data-i="${i}" aria-label="Elimina">✕</button></div>
+        ${s.items.map(x => `<div class="dia-ex"><span>${esc(x.n)}</span><b>${x.sets.map(t => (t.kg ? `${esc(t.kg)}${t.reps ? '×' + esc(t.reps) : ' kg'}` : esc(t.reps || '✓'))).join(' · ')}</b></div>`).join('')}
+        ${s.note ? `<div class="note">${nl(s.note)}</div>` : ''}</section>`).join('');
+    return `<div class="titlebar"><h1>Il mio diario</h1><div class="sub">Allenamenti fatti, dal più recente. Restano solo su questo telefono: non vengono inviati a nessuno.</div></div>
+      ${body}<button class="btn" data-act="diary-close">‹ Torna alla scheda</button>`;
+  }
+  // barra in cima alla scheda: modalità e avvio/ripresa dell'allenamento
+  function diaryBar(w, day) {
+    const on = diaryOn(), r = getRun(), n = diary().length;
+    const mode = `<div class="mode"><button class="${on ? '' : 'on'}" data-act="mode" data-v="scheda">Solo scheda</button><button class="${on ? 'on' : ''}" data-act="mode" data-v="diario">Scheda + diario</button></div>`;
+    if (r) return mode + `<button class="btn primary big" data-act="run-show">▶ Riprendi l'allenamento in corso · ${esc(r.day)} (dalle ${hhmm(r.start)})</button>`;
+    if (!on) return mode;
+    return mode + `${day && day.items.length ? `<button class="btn primary big" data-act="run-start">▶ Inizia allenamento · ${esc(day.name)}</button>` : ''}
+      <button class="btn diary-btn" data-act="diary-open">Il mio diario${n ? ` (${n})` : ''}</button>`;
+  }
   function viewWorkout() {
     const w = current('scheda');
     if (!w) return '<div class="empty card">La scheda di allenamento non è ancora stata pubblicata.</div>';
@@ -251,7 +355,7 @@
         ${ex && Figura.views(ex).length > 1 ? `<div class="povs">${Figura.views(ex).map((v, j) => `<button class="pov ${(UI.pov[key] || 0) === j ? 'on' : ''}" data-act="pov" data-k="${key}" data-i="${j}">${esc(v.label)}</button>`).join('')}</div>` : ''}
         <div class="pres">${it.perSet && it.perSet.length ? cell('Serie', String(it.perSet.length)) : cell('Serie', it.sets)}${it.perSet && it.perSet.length ? '' : cell(it.kind === 'iso' ? 'Tenuta' : 'Ripetizioni', it.reps)}${cell('Recupero', it.rest)}${it.perSet && it.perSet.length ? '' : cell('Carico', it.load) + cell('RPE', it.rpe)}</div>
         ${ps}
-        ${it.kind === 'iso' || it.kind === 'mob' ? '' : kgBox(it.exId || it.n, key)}
+        ${noKg(it) || !diaryOn() ? '' : kgBox(it.exId || it.n, key)}
         ${it.tech ? `<div class="tech"><b>${esc(it.tech)}</b>${it.techText ? `<div>${esc(it.techText)}</div>` : ''}</div>` : ''}
         ${it.note ? `<div class="note">${nl(it.note)}</div>` : ''}
         <button class="fold-h small" data-act="fold" data-k="ex${key}">Come si esegue<span>${UI.open['ex' + key] ? '−' : '+'}</span></button>
@@ -264,6 +368,7 @@
     return `<div class="titlebar"><h1>${esc(w.title)}</h1><div class="sub">${esc(itDate(w.date))}</div></div>
       ${w.notes ? `<div class="card text">${nl(w.notes)}</div>` : ''}
       <div class="chips">${chips}</div>
+      ${diaryBar(w, day)}
       <div class="hint">Le figure si muovono da sole: tocca una figura per fermarla. I muscoli che lavorano sono colorati.</div>
       ${cards}
       ${w.rpeScale ? fold('rpe', 'Scala RPE (sforzo percepito)', `<table class="ps">${w.rpeScale.map(([v, t]) => `<tr><td><b>${esc(v)}</b></td><td>${esc(t)}</td></tr>`).join('')}</table><div class="tiny">Le ripetizioni in riserva sono quelle che riusciresti ancora a fare con buona tecnica alla fine della serie.</div>`) : ''}
@@ -319,6 +424,8 @@
     if (UI.showPrivacy) body = viewPrivacy();
     else if (UI.showVersions) body = viewVersions();
     else if (DATA.error) body = `<div class="empty card">${esc(DATA.error)}</div>`;
+    else if (UI.view === 'scheda' && UI.runOpen && getRun()) body = viewRun();
+    else if (UI.view === 'scheda' && UI.showDiary) body = viewDiary();
     else body = UI.view === 'scheda' ? viewWorkout() : viewDiet();
     $app.innerHTML = header() + `<main>${body}</main>` + (UI.showVersions || UI.showPrivacy ? '' : tabs());
     startAnim();
@@ -360,8 +467,54 @@
     wday: el => { UI.wDay = Number(el.dataset.i); render(); window.scrollTo(0, 0); },
     fold: el => { UI.open[el.dataset.k] = !UI.open[el.dataset.k]; render(); },
     menu: () => { UI.open.menu = !UI.open.menu; render(); },
-    logout: () => { logout(); UI.open = {}; UI.declined = UI.showPrivacy = UI.showVersions = false; UI.err = ''; render(); },
+    logout: () => { logout(); RUN = undefined; UI.runOpen = UI.showDiary = false; UI.rest = null; UI.open = {}; UI.declined = UI.showPrivacy = UI.showVersions = false; UI.err = ''; render(); },
     reload: async () => { UI.open.menu = false; DATA = null; render(); await load(); render(); },
+    mode: el => { lsSet(LS_MODE, el.dataset.v); render(); },
+    'run-start': () => { const w = current('scheda'); if (!w || !w.days[UI.wDay]) return; startRun(w, UI.wDay); render(); window.scrollTo(0, 0); },
+    'run-show': () => { UI.runOpen = true; UI.showDiary = false; keepAwake(true); render(); window.scrollTo(0, 0); },
+    'run-hide': () => { UI.runOpen = false; render(); window.scrollTo(0, 0); },
+    'run-set': el => {
+      const r = getRun(), j = Number(el.dataset.j), x = r.items[Number(el.dataset.i)], s = x.sets[j];
+      s.done = !s.done;
+      if (s.done) {
+        // campi lasciati vuoti: valgono i valori suggeriti (ultima volta o scheda)
+        const last = lastSets(x.exId);
+        if (!s.kg && !noKg(x)) s.kg = (last && last[j] && last[j].kg) || (j && x.sets[j - 1].kg) || s.tk || '';
+        if (!s.reps) s.reps = (last && last[j] && last[j].reps) || s.tr || '';
+        const sec = restSec(x.rest);
+        UI.rest = sec ? { end: Date.now() + sec * 1000 } : null;
+      }
+      saveRun(); render();
+    },
+    'run-add': el => { const x = getRun().items[Number(el.dataset.i)], p = x.sets[x.sets.length - 1]; x.sets.push({ kg: '', reps: '', done: false, tr: p.tr, tk: p.tk }); saveRun(); render(); },
+    'run-rem': el => { const x = getRun().items[Number(el.dataset.i)]; if (x.sets.length > 1) x.sets.pop(); saveRun(); render(); },
+    'rest-skip': () => { UI.rest = null; const b = document.getElementById('rest'); if (b) b.hidden = true; },
+    'run-cancel': () => {
+      if (!confirm('Annullare l\'allenamento? Quello che hai segnato non verrà salvato.')) return;
+      RUN = null; saveRun(); UI.runOpen = false; UI.rest = null; keepAwake(false); render(); window.scrollTo(0, 0);
+    },
+    'run-end': () => {
+      const r = getRun();
+      const items = r.items.map(x => ({ exId: x.exId, n: x.n, sets: x.sets.filter(s => s.done || s.kg || s.reps).map(s => ({ kg: s.kg, reps: s.reps })) })).filter(x => x.sets.length);
+      if (!items.length && !confirm('Non hai segnato nessuna serie. Salvare comunque l\'allenamento nel diario?')) return;
+      const all = diary();
+      all.unshift({ id: Date.now().toString(36), d: todayISO(), start: r.start, end: Date.now(), title: r.title, day: r.day, items, note: r.note });
+      if (all.length > 300) all.length = 300;
+      if (!lsSet(LS_DIARY, all)) { alert('Spazio esaurito sul telefono: impossibile salvare il diario.'); return; }
+      // i carichi usati diventano anche l'"ultima volta" nella scheda
+      const kg = kgAll(), d = todayISO();
+      for (const x of items) {
+        const v = x.sets.map(s => s.kg).filter(Boolean).join('-');
+        if (!v) continue;
+        const l = kg[x.exId] || (kg[x.exId] = []);
+        if (l.length && l[l.length - 1].d === d) l[l.length - 1].kg = v; else l.push({ d, kg: v });
+      }
+      kgStore(kg);
+      RUN = null; saveRun(); UI.runOpen = false; UI.rest = null; UI.showDiary = true; keepAwake(false); render(); window.scrollTo(0, 0);
+    },
+    'diary-open': () => { UI.showDiary = true; render(); window.scrollTo(0, 0); },
+    'diary-close': () => { UI.showDiary = false; render(); window.scrollTo(0, 0); },
+    'dia-del': el => { if (!confirm('Eliminare questo allenamento dal diario?')) return; const all = diary(); all.splice(Number(el.dataset.i), 1); lsSet(LS_DIARY, all); render(); },
     'kg-del': el => {
       if (!confirm('Eliminare questo carico dallo storico?')) return;
       const all = kgAll(), l = all[el.dataset.k] || [];
@@ -399,6 +552,14 @@
   $app.addEventListener('click', ev => {
     const el = ev.target.closest('[data-act]');
     if (el && actions[el.dataset.act]) { ev.preventDefault(); actions[el.dataset.act](el); }
+  });
+  // allenamento in corso: kg, ripetizioni e note si salvano mentre si scrive (senza ridisegnare la pagina)
+  $app.addEventListener('input', ev => {
+    const k = ev.target.dataset && ev.target.dataset.run, r = getRun();
+    if (!k || !r) return;
+    if (k === 'note') r.note = ev.target.value.slice(0, 1000);
+    else { const [i, j, f] = k.split(':'); r.items[Number(i)].sets[Number(j)][f] = ev.target.value.trim().slice(0, 10); }
+    saveRun();
   });
   $app.addEventListener('submit', async ev => {
     ev.preventDefault();

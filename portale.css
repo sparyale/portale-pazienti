@@ -146,3 +146,40 @@ table.ps th { font-size: 12px; color: var(--sub); font-weight: 600; }
 .tabs button span { font-size: 22px; filter: grayscale(1); opacity: .6; }
 .tabs button.on { color: var(--accent-dark); }
 .tabs button.on span { filter: none; opacity: 1; }
+
+/* diario degli allenamenti */
+.mode { display: flex; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 3px; margin: 0 0 10px; }
+.mode button { flex: 1; border: 0; background: none; padding: 8px 6px; border-radius: 9px; font: inherit; font-size: 14px; font-weight: 600; color: var(--sub); }
+.mode button.on { background: var(--accent-dark); color: #fff; }
+.btn.big { display: block; width: 100%; padding: 14px; font-size: 16px; margin: 0 0 8px; }
+.diary-btn { display: block; width: 100%; margin: 0 0 12px; }
+.run-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.clock { font-size: 24px; font-weight: 700; color: var(--accent-dark); font-variant-numeric: tabular-nums; }
+.run-prog { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 0 0 10px; }
+.run-prog div { height: 100%; background: var(--ok); transition: width .3s; }
+.run-last { font-size: 13px; color: var(--sub); margin: 6px 0 0; }
+.run-t { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.run-t th { font-size: 12px; color: var(--sub); font-weight: 600; text-align: left; padding: 2px 4px; }
+.run-t td { padding: 4px; border-top: 1px solid var(--line); }
+.run-t td:first-child { width: 42px; font-weight: 700; color: var(--sub); text-align: center; }
+.run-t td:last-child { width: 52px; text-align: right; }
+.run-t input { width: 100%; box-sizing: border-box; font: inherit; font-size: 17px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; text-align: center; }
+.run-t tr.done td { background: #eaf6ef; }
+.run-t tr.done input { border-color: #bfe3cd; }
+.tick { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 18px; color: var(--sub); }
+.tick.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+.run-more { display: flex; gap: 8px; margin-top: 8px; }
+.run-more .btn { padding: 6px 12px; font-size: 13px; }
+.run-note small { display: block; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+.run-note textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.rest { position: fixed; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 6; max-width: 696px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--accent-dark); color: #fff; box-shadow: 0 6px 20px rgba(15, 59, 78, .3); }
+.rest[hidden] { display: none; }
+.rest span { flex: 1; font-weight: 600; }
+.rest b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.rest button { border: 1px solid rgba(255, 255, 255, .5); background: none; color: #fff; border-radius: 8px; padding: 6px 10px; font: inherit; }
+.rest.over { background: var(--ok); }
+.dia-h { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; margin-bottom: 6px; }
+.dia-h .x { border: 0; background: none; color: var(--sub); font-size: 15px; padding: 2px 6px; }
+.dia-ex { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.dia-ex b { text-align: right; }
+main { padding-bottom: 140px; }
