@@ -1,5 +1,5 @@
 // Service worker: tiene in cache solo i file dell'app (non i dati dei pazienti, che arrivano da Firebase)
-const CACHE = 'portale-v202611281722';
+const CACHE = 'portale-v202611281726';
 const FILES = ['./', 'index.html', 'portale.css', 'portale.js', 'config.js', 'figura.js', 'esercizi.js', 'manifest.webmanifest', 'icons/icon-192.png', 'fonts/montserrat-normal-latin.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

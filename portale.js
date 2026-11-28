@@ -158,7 +158,8 @@
     ['len', 'Almeno 8 caratteri', v => v.length >= 8],
     ['up', 'Una lettera maiuscola', v => /\p{Lu}/u.test(v)],
     ['num', 'Un numero', v => /\d/.test(v)],
-    ['sym', 'Un simbolo (es. ! ? @ # . - _)', v => /[^\p{L}\d\s]/u.test(v)],
+    // stessi simboli accettati dalla policy di Firebase (Authentication › Impostazioni › Policy relative alle password)
+    ['sym', 'Un simbolo tra ! ? @ # $ % & * . , : ; - _ / ( )', v => /[\^$*.[\]{}()?"!@#%&\/\\,><':;|_~`-]/.test(v)],
   ];
   const pwOk = v => PW_RULES.every(r => r[2](v));
   function viewReset() {
