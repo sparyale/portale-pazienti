@@ -227,7 +227,7 @@
 
   // ---------------------------------------------------------------- dieta
   const DOW = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
-  const qty = x => `<b>${esc(x.q)}</b>${x.n ? (x.sep === ' di ' ? ' di ' : ' ') + esc(x.n) : ''}`;
+  const qty = x => `<b>${esc(x.q)}</b>${x.n ? (x.sep === ' di ' ? ' di ' : ' ') + esc(x.n) : ''}${x.k ? ` <span class="fk">${esc(Number(x.k).toLocaleString('it-IT'))} kcal</span>` : ''}`;
   // kcal medie e torta dei macronutrienti (solo se il professionista ha scelto di mostrarli a questo paziente)
   function summary(d) {
     if (!d.kcal && !d.macro) return '';

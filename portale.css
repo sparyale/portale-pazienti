@@ -194,3 +194,6 @@ main { padding-bottom: 140px; }
 .pw-match[hidden] { display: none; }
 .pw-show { display: flex !important; align-items: center; gap: 8px; font-size: 14px; color: var(--sub); }
 .pw-show input { width: auto !important; margin: 0; }
+
+/* kcal del singolo alimento (se il professionista le mostra) */
+.fk { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); white-space: nowrap; }
