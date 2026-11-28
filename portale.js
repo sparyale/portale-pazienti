@@ -1,0 +1,290 @@
+// Portale pazienti: il paziente accede con email e password e consulta dieta e scheda pubblicate dal suo professionista.
+// Firebase via API REST: Authentication (email/password) e Firestore (documento "pazienti/{uid}", leggibile solo dal paziente).
+'use strict';
+
+(() => {
+  const CFG = window.PORTALE_CONFIG || {};
+  const ID = 'https://identitytoolkit.googleapis.com/v1/accounts:';
+  const FS = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(CFG.projectId || '')}/databases/(default)/documents`;
+  const LS_SESS = 'portaleSessione', LS_CACHE = 'portaleDati:';
+  const $app = document.getElementById('app');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const itDate = iso => { if (!iso) return ''; const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso); return d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }); };
+  const nl = s => esc(s).replace(/\n/g, '<br>');
+
+  const UI = { view: 'dieta', day: null, wDay: 0, msg: '', err: '', busy: false, open: {}, version: null, versions: null };
+  let DATA = null; // { nome, studio, dieta, scheda }
+
+  // ---------------------------------------------------------------- sessione
+  const sess = () => { try { return JSON.parse(localStorage.getItem(LS_SESS) || 'null'); } catch (e) { return null; } };
+  const setSess = s => { if (s) localStorage.setItem(LS_SESS, JSON.stringify(s)); else localStorage.removeItem(LS_SESS); };
+  const ERR = {
+    INVALID_LOGIN_CREDENTIALS: 'Email o password non corrette.', INVALID_PASSWORD: 'Email o password non corrette.', EMAIL_NOT_FOUND: 'Email o password non corrette.',
+    INVALID_EMAIL: 'Indirizzo email non valido.', USER_DISABLED: 'Account disattivato: contatta il tuo professionista.',
+    TOO_MANY_ATTEMPTS_TRY_LATER: 'Troppi tentativi: riprova tra qualche minuto.', PERMISSION_DENIED: 'Accesso non autorizzato.', NOT_FOUND: 'Non ci sono ancora contenuti pubblicati per te.',
+  };
+  const human = e => { const m = String((e && e.message) || e); return ERR[m.split(' ')[0].split(':')[0]] || m; };
+  async function call(url, opt = {}) {
+    let res;
+    try { res = await fetch(url, opt); } catch (e) { throw new Error('OFFLINE'); }
+    const txt = await res.text(), data = txt ? JSON.parse(txt) : {};
+    if (!res.ok) throw new Error((data.error && (data.error.message || data.error.status)) || ('HTTP ' + res.status));
+    return data;
+  }
+  const post = (url, body, headers = {}) => call(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+  async function login(email, password) {
+    const r = await post(`${ID}signInWithPassword?key=${CFG.apiKey}`, { email, password, returnSecureToken: true });
+    setSess({ uid: r.localId, email: r.email, refresh: r.refreshToken, id: r.idToken, exp: Date.now() + (Number(r.expiresIn) - 60) * 1000 });
+  }
+  async function token() {
+    const s = sess();
+    if (!s) throw new Error('LOGIN');
+    if (s.exp > Date.now()) return s.id;
+    const r = await call(`https://securetoken.googleapis.com/v1/token?key=${CFG.apiKey}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(s.refresh),
+    });
+    setSess({ ...s, id: r.id_token, refresh: r.refresh_token, exp: Date.now() + (Number(r.expires_in) - 60) * 1000 });
+    return r.id_token;
+  }
+  const getJSON = async url => call(url, { headers: { Authorization: 'Bearer ' + await token() } });
+  const parse = f => { try { return f && f.stringValue ? JSON.parse(f.stringValue) : null; } catch (e) { return null; } };
+
+  // dati: dalla rete, altrimenti l'ultima copia salvata sul telefono
+  async function load() {
+    const s = sess();
+    try {
+      const doc = await getJSON(`${FS}/pazienti/${s.uid}`);
+      const f = doc.fields || {};
+      DATA = { nome: (f.nome || {}).stringValue || '', studio: parse(f.studio) || {}, dieta: parse(f.dieta), scheda: parse(f.scheda), offline: false };
+      try { localStorage.setItem(LS_CACHE + s.uid, JSON.stringify(DATA)); } catch (e) { /* spazio esaurito: si continua senza copia */ }
+    } catch (e) {
+      const m = String(e.message);
+      if (m === 'LOGIN' || /TOKEN|INVALID_REFRESH|USER_NOT_FOUND|USER_DISABLED/.test(m)) { logout(); UI.err = m === 'LOGIN' ? '' : 'Sessione scaduta: accedi di nuovo.'; return; }
+      const cached = localStorage.getItem(LS_CACHE + s.uid);
+      if (cached) { DATA = { ...JSON.parse(cached), offline: true }; return; }
+      DATA = { nome: '', studio: {}, dieta: null, scheda: null, offline: m === 'OFFLINE', error: m === 'OFFLINE' ? '' : human(e) };
+    }
+    if (!DATA.dieta && DATA.scheda) UI.view = 'scheda';
+  }
+  async function loadVersions() {
+    const s = sess();
+    const r = await getJSON(`${FS}/pazienti/${s.uid}/versioni?pageSize=50&orderBy=data%20desc`);
+    UI.versions = (r.documents || []).map(d => ({ id: d.name.split('/').pop(), tipo: d.fields.tipo.stringValue, titolo: (d.fields.titolo || {}).stringValue || '', data: (d.fields.data || {}).timestampValue, contenuto: d.fields.contenuto }));
+  }
+  function logout() {
+    const s = sess();
+    if (s) localStorage.removeItem(LS_CACHE + s.uid);
+    setSess(null); DATA = null; UI.version = null; UI.versions = null;
+  }
+
+  // ---------------------------------------------------------------- tema dello studio
+  function theme() {
+    const st = (DATA && DATA.studio) || {};
+    const r = document.documentElement.style;
+    if (st.accent) r.setProperty('--accent', st.accent);
+    if (st.accentDark) { r.setProperty('--accent-dark', st.accentDark); document.querySelector('meta[name=theme-color]').content = st.accentDark; }
+  }
+
+  // ---------------------------------------------------------------- viste
+  function viewLogin() {
+    const notConf = !CFG.apiKey || !CFG.projectId;
+    return `<div class="login"><div class="login-card">
+      <div class="brand-big">Il mio piano</div>
+      <div class="sub">Dieta e allenamento preparati dal tuo professionista</div>
+      ${notConf ? '<div class="err">Portale non ancora configurato.</div>' : ''}
+      <form id="f-login" autocomplete="on">
+        <label>Email<input type="email" name="email" autocomplete="username" required></label>
+        <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+        ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}${UI.msg ? `<div class="ok">${esc(UI.msg)}</div>` : ''}
+        <button class="btn primary" ${UI.busy ? 'disabled' : ''}>${UI.busy ? 'Accesso…' : 'Accedi'}</button>
+      </form>
+      <button class="link" data-act="forgot">Password dimenticata o primo accesso?</button>
+      <div class="tiny">Al primo accesso usa il link ricevuto via email per scegliere la tua password personale.</div>
+    </div></div>`;
+  }
+  function viewForgot() {
+    return `<div class="login"><div class="login-card">
+      <div class="brand-big">Scegli la password</div>
+      <div class="sub">Inserisci la tua email: riceverai un link per impostare una nuova password.</div>
+      <form id="f-forgot"><label>Email<input type="email" name="email" autocomplete="username" required></label>
+        ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}${UI.msg ? `<div class="ok">${esc(UI.msg)}</div>` : ''}
+        <button class="btn primary" ${UI.busy ? 'disabled' : ''}>Invia il link</button></form>
+      <button class="link" data-act="back-login">‹ Torna all'accesso</button></div></div>`;
+  }
+
+  function header() {
+    const st = DATA.studio || {};
+    return `<header class="top">${st.logo ? `<img class="logo" src="${esc(st.logo)}" alt="">` : ''}<div class="who"><small>${esc(st.label || '')}</small><b>${esc(st.name || 'Il mio piano')}</b></div>
+      <button class="icon" data-act="menu" aria-label="Menu">⋯</button></header>
+      ${UI.open.menu ? `<div class="menu"><div class="sub">Accesso come ${esc(sess().email)}</div>
+        <button data-act="versions">Versioni precedenti</button><button data-act="reload">Aggiorna</button><button data-act="logout">Esci</button>
+        ${st.phone || st.email ? `<div class="contacts">${st.phone ? `<a href="tel:${esc(st.phone.replace(/\s/g, ''))}">${esc(st.phone)}</a>` : ''}${st.email ? `<a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}</div>` : ''}</div>` : ''}
+      ${DATA.offline ? '<div class="offline">Sei offline: stai vedendo l\'ultima versione salvata sul telefono.</div>' : ''}
+      ${UI.version ? `<div class="offline">Stai vedendo una versione precedente (${esc(itDate(UI.version.data))}). <button class="link" data-act="version-close">Torna alla attuale</button></div>` : ''}`;
+  }
+  function tabs() {
+    const t = (k, label, icon) => `<button class="${UI.view === k ? 'on' : ''}" data-act="view" data-v="${k}"><span>${icon}</span>${label}</button>`;
+    return `<nav class="tabs">${t('dieta', 'Dieta', '🥗')}${t('scheda', 'Allenamento', '🏋')}</nav>`;
+  }
+  const current = kind => (UI.version && UI.version.tipo === kind ? UI.version.obj : DATA[kind]);
+
+  // ---------------------------------------------------------------- dieta
+  const DOW = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+  const qty = x => `<b>${esc(x.q)}</b>${x.n ? (x.sep === ' di ' ? ' di ' : ' ') + esc(x.n) : ''}`;
+  function viewDiet() {
+    const d = current('dieta');
+    if (!d) return '<div class="empty card">La dieta non è ancora stata pubblicata.</div>';
+    if (UI.day === null || UI.day >= d.days.length) {
+      const today = DOW[new Date().getDay()];
+      const i = d.days.findIndex(x => x.name.toLowerCase().startsWith(today.slice(0, 3)));
+      UI.day = i >= 0 ? i : 0;
+    }
+    const day = d.days[UI.day];
+    const chips = d.days.map((x, i) => `<button class="chip ${i === UI.day ? 'on' : ''}" data-act="day" data-i="${i}">${esc(x.name.length > 10 ? x.name.slice(0, 10) + '…' : x.name)}</button>`).join('');
+    const meals = day ? day.meals.map(m => `<section class="meal" style="--mc:${esc(m.color || 'var(--accent)')}"><h3>${esc(m.name)}</h3>
+        ${m.note ? `<div class="mnote">${nl(m.note)}</div>` : ''}
+        ${m.items.map(it => `<div class="food"><div>${qty(it)}</div>${it.note ? `<div class="fnote">${nl(it.note)}</div>` : ''}
+          ${(it.comps || []).map(c => `<div class="comp">· ${qty(c)}</div>`).join('')}
+          ${(it.alts || []).length ? `<div class="alts"><span class="opp">oppure</span>${it.alts.map(a => `<div class="alt">${qty(a)}${a.note ? ` <i>(${esc(a.note)})</i>` : ''}</div>`).join('')}</div>` : ''}</div>`).join('')}</section>`).join('') : '';
+    const fold = (k, title, html) => `<section class="card fold"><button class="fold-h" data-act="fold" data-k="${k}">${title}<span>${UI.open[k] ? '−' : '+'}</span></button>${UI.open[k] ? `<div class="fold-b">${html}</div>` : ''}</section>`;
+    return `<div class="titlebar"><h1>${esc(d.title)}</h1><div class="sub">${esc(itDate(d.date))}${d.kcal ? ` · circa ${esc(d.kcal)} kcal al giorno` : ''}</div></div>
+      <div class="chips">${chips}</div>
+      ${meals}
+      ${d.intro ? fold('intro', 'Indicazioni generali', `<div class="text">${nl(d.intro)}</div>`) : ''}
+      ${d.notes ? fold('notes', 'Note al piano', `<div class="text">${nl(d.notes)}</div>`) : ''}
+      ${(d.shopping || []).length ? fold('shop', 'Lista della spesa (settimana)', d.shopping.map(g => `<h4>${esc(g.name)}</h4>${g.items.map(i => `<div class="shop"><span>${esc(i.n)}</span><span>${esc(i.q)}</span></div>`).join('')}`).join('')) : ''}`;
+  }
+
+  // ---------------------------------------------------------------- scheda di allenamento
+  // l'archivio esercizi è una costante globale di esercizi.js (non una proprietà di window)
+  const LIST = typeof ESERCIZI !== 'undefined' ? ESERCIZI : (window.ESERCIZI || []);
+  const EX = id => LIST.find(e => e.id === id);
+  function viewWorkout() {
+    const w = current('scheda');
+    if (!w) return '<div class="empty card">La scheda di allenamento non è ancora stata pubblicata.</div>';
+    if (UI.wDay >= w.days.length) UI.wDay = 0;
+    const day = w.days[UI.wDay];
+    const chips = w.days.map((x, i) => `<button class="chip ${i === UI.wDay ? 'on' : ''}" data-act="wday" data-i="${i}">${esc(x.name)}</button>`).join('');
+    const cards = day ? day.items.map((it, i) => {
+      const ex = EX(it.exId);
+      const key = UI.wDay + ':' + i;
+      const cell = (l, v) => (v ? `<div><small>${l}</small><b>${esc(v)}</b></div>` : '');
+      const ps = it.perSet && it.perSet.length ? `<table class="ps"><tr><th>Serie</th><th>Ripetizioni</th>${it.perSet.some(x => x.load) ? '<th>Carico</th>' : ''}${it.perSet.some(x => x.rpe) ? '<th>RPE</th>' : ''}</tr>
+        ${it.perSet.map((x, j) => `<tr><td>${j + 1}ª</td><td>${esc(x.reps || '–')}</td>${it.perSet.some(y => y.load) ? `<td>${esc(x.load || '–')}</td>` : ''}${it.perSet.some(y => y.rpe) ? `<td>${esc(x.rpe || '–')}</td>` : ''}</tr>`).join('')}</table>` : '';
+      return `${it.group ? `<div class="grp">${esc(it.group)}</div>` : ''}<section class="ex card">
+        <div class="ex-h"><span class="lab">${esc(it.lab)}</span><div><h3>${esc(it.n)}</h3><div class="sub">${esc(it.eq)}</div></div></div>
+        <div class="fig" data-ex="${esc(it.exId)}" data-act="toggle-anim">${ex ? Figura.svgFigure(ex, 0) : ''}</div>
+        <div class="pres">${it.perSet && it.perSet.length ? cell('Serie', String(it.perSet.length)) : cell('Serie', it.sets)}${it.perSet && it.perSet.length ? '' : cell(it.kind === 'iso' ? 'Tenuta' : 'Ripetizioni', it.reps)}${cell('Recupero', it.rest)}${it.perSet && it.perSet.length ? '' : cell('Carico', it.load) + cell('RPE', it.rpe)}</div>
+        ${ps}
+        ${it.tech ? `<div class="tech"><b>${esc(it.tech)}</b>${it.techText ? `<div>${esc(it.techText)}</div>` : ''}</div>` : ''}
+        ${it.note ? `<div class="note">${nl(it.note)}</div>` : ''}
+        <button class="fold-h small" data-act="fold" data-k="ex${key}">Come si esegue<span>${UI.open['ex' + key] ? '−' : '+'}</span></button>
+        ${UI.open['ex' + key] ? `<div class="how"><ul>${it.cues.map(c => `<li>${esc(c)}</li>`).join('')}</ul><div class="peak">${esc(it.peak)}</div>
+          <div class="mus"><b>Muscoli principali:</b> ${esc(it.primary.join(', '))}${it.secondary.length ? `<br><b>Secondari:</b> ${esc(it.secondary.join(', '))}` : ''}</div>
+          ${ex ? `<div class="map">${Figura.svgMap(Figura.maxActivations(ex))}</div>` : ''}</div>` : ''}
+      </section>`;
+    }).join('') : '';
+    const fold = (k, title, html) => `<section class="card fold"><button class="fold-h" data-act="fold" data-k="${k}">${title}<span>${UI.open[k] ? '−' : '+'}</span></button>${UI.open[k] ? `<div class="fold-b">${html}</div>` : ''}</section>`;
+    return `<div class="titlebar"><h1>${esc(w.title)}</h1><div class="sub">${esc(itDate(w.date))}</div></div>
+      ${w.notes ? `<div class="card text">${nl(w.notes)}</div>` : ''}
+      <div class="chips">${chips}</div>
+      <div class="hint">Le figure si muovono da sole: tocca una figura per fermarla. I muscoli che lavorano sono colorati.</div>
+      ${cards}
+      ${w.rpeScale ? fold('rpe', 'Scala RPE (sforzo percepito)', `<table class="ps">${w.rpeScale.map(([v, t]) => `<tr><td><b>${esc(v)}</b></td><td>${esc(t)}</td></tr>`).join('')}</table><div class="tiny">Le ripetizioni in riserva sono quelle che riusciresti ancora a fare con buona tecnica alla fine della serie.</div>`) : ''}
+      ${(w.techs || []).length ? fold('techs', 'Tecniche della scheda', w.techs.map(t => `<div class="tk"><b>${esc(t.n)}</b><div>${esc(t.d)}</div></div>`).join('')) : ''}`;
+  }
+
+  function viewVersions() {
+    const list = UI.versions;
+    const body = !list ? '<div class="empty">Caricamento…</div>' : !list.length ? '<div class="empty">Nessuna versione.</div>'
+      : list.map((v, i) => `<button class="ver" data-act="version-open" data-i="${i}"><b>${v.tipo === 'dieta' ? 'Dieta' : 'Scheda'}</b> ${esc(v.titolo)}<span class="sub">${esc(itDate(v.data))}</span></button>`).join('');
+    return `<div class="titlebar"><h1>Versioni precedenti</h1><div class="sub">Tutto ciò che ti è stato pubblicato, dalla più recente.</div></div><div class="card">${body}</div>
+      <button class="btn" data-act="versions-close">‹ Indietro</button>`;
+  }
+
+  function render() {
+    if (!sess()) { $app.innerHTML = UI.forgot ? viewForgot() : viewLogin(); return; }
+    if (!DATA) { $app.innerHTML = '<div class="loading">Caricamento…</div>'; return; }
+    theme();
+    let body;
+    if (UI.showVersions) body = viewVersions();
+    else if (DATA.error) body = `<div class="empty card">${esc(DATA.error)}</div>`;
+    else body = UI.view === 'scheda' ? viewWorkout() : viewDiet();
+    $app.innerHTML = header() + `<main>${body}</main>` + (UI.showVersions ? '' : tabs());
+    startAnim();
+  }
+
+  // ---------------------------------------------------------------- animazione delle figure visibili
+  let raf = null, t0 = performance.now(), lastPaint = 0;
+  const paused = new Set();
+  let visible = new Set();
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) (e.isIntersecting ? visible.add(e.target) : visible.delete(e.target)); }, { rootMargin: '100px' }) : null;
+  function startAnim() {
+    visible = new Set();
+    document.querySelectorAll('.fig[data-ex]').forEach(el => (io ? io.observe(el) : visible.add(el)));
+    if (!raf) raf = requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    raf = null;
+    if (!document.querySelector('.fig[data-ex]')) return;
+    if (now - lastPaint > 45 && !document.hidden) {
+      lastPaint = now;
+      const u = ((now - t0) / 3600) % 1;
+      for (const el of visible) {
+        if (!el.isConnected || paused.has(el.dataset.ex + el.closest('.ex').querySelector('.lab').textContent)) continue;
+        const ex = EX(el.dataset.ex);
+        if (ex) el.innerHTML = Figura.svgFigure(ex, u);
+      }
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  // ---------------------------------------------------------------- eventi
+  const actions = {
+    forgot: () => { UI.forgot = true; UI.err = UI.msg = ''; render(); },
+    'back-login': () => { UI.forgot = false; UI.err = UI.msg = ''; render(); },
+    view: el => { UI.view = el.dataset.v; UI.open.menu = false; render(); window.scrollTo(0, 0); },
+    day: el => { UI.day = Number(el.dataset.i); render(); },
+    wday: el => { UI.wDay = Number(el.dataset.i); render(); window.scrollTo(0, 0); },
+    fold: el => { UI.open[el.dataset.k] = !UI.open[el.dataset.k]; render(); },
+    menu: () => { UI.open.menu = !UI.open.menu; render(); },
+    logout: () => { logout(); UI.open = {}; render(); },
+    reload: async () => { UI.open.menu = false; DATA = null; render(); await load(); render(); },
+    'toggle-anim': el => { const k = el.dataset.ex + el.closest('.ex').querySelector('.lab').textContent; paused.has(k) ? paused.delete(k) : paused.add(k); },
+    versions: async () => {
+      UI.open.menu = false; UI.showVersions = true; UI.versions = null; render();
+      try { await loadVersions(); } catch (e) { UI.versions = []; }
+      render();
+    },
+    'versions-close': () => { UI.showVersions = false; render(); },
+    'version-open': el => {
+      const v = UI.versions[Number(el.dataset.i)];
+      UI.version = { ...v, obj: parse(v.contenuto) }; UI.view = v.tipo; UI.showVersions = false; UI.day = null; UI.wDay = 0; render(); window.scrollTo(0, 0);
+    },
+    'version-close': () => { UI.version = null; UI.day = null; render(); },
+  };
+  $app.addEventListener('click', ev => {
+    const el = ev.target.closest('[data-act]');
+    if (el && actions[el.dataset.act]) { ev.preventDefault(); actions[el.dataset.act](el); }
+  });
+  $app.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    UI.err = UI.msg = ''; UI.busy = true; render();
+    try {
+      if (ev.target.id === 'f-login') {
+        await login(String(f.get('email')).trim(), String(f.get('password')));
+        UI.busy = false; render(); await load();
+      } else {
+        await post(`${ID}sendOobCode?key=${CFG.apiKey}`, { requestType: 'PASSWORD_RESET', email: String(f.get('email')).trim() }, { 'X-Firebase-Locale': 'it' });
+        UI.msg = 'Se l\'email è registrata riceverai a breve il link (controlla anche lo spam).';
+      }
+    } catch (e) { UI.err = String(e.message) === 'OFFLINE' ? 'Nessuna connessione.' : human(e); }
+    UI.busy = false; render();
+  });
+
+  // ---------------------------------------------------------------- avvio
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  (async () => { render(); if (sess()) { await load(); render(); } })();
+})();
