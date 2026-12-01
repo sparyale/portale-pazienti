@@ -337,6 +337,37 @@
     try { if (on && !wake && navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); if (!on && wake) { await wake.release(); wake = null; } } catch (e) { wake = null; }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && getRun() && UI.runOpen) { wake = null; keepAwake(true); } });
+  // suono di fine recupero (Web Audio). Su iPhone l'audio si può avviare solo dopo un tocco: il contesto
+  // si sblocca quando il paziente segna la serie con ✓ (o tocca +15"). Con il telefono in silenzioso non suona.
+  let actx = null;
+  function audioUnlock() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!actx) {
+        actx = new AC();
+        const o = actx.createOscillator(), g = actx.createGain(); // suono muto: sblocca l'uscita audio su iOS
+        g.gain.value = 0; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.05);
+      }
+      if (actx.state === 'suspended') actx.resume();
+    } catch (e) { actx = null; }
+  }
+  function beep() {
+    if (!actx) return;
+    try {
+      if (actx.state === 'suspended') actx.resume();
+      const t = actx.currentTime + 0.02;
+      [[0, 880], [0.22, 880], [0.44, 1320]].forEach(([d, f]) => {
+        const o = actx.createOscillator(), g = actx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + d);
+        g.gain.exponentialRampToValueAtTime(0.35, t + d + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + d + (f > 1000 ? 0.32 : 0.16));
+        o.connect(g); g.connect(actx.destination);
+        o.start(t + d); o.stop(t + d + 0.35);
+      });
+    } catch (e) { /* niente */ }
+  }
   // cronometro dell'allenamento e conto alla rovescia del recupero
   setInterval(() => {
     const r = getRun(), c = document.getElementById('run-clock');
@@ -347,7 +378,7 @@
     const left = Math.ceil((UI.rest.end - Date.now()) / 1000);
     b.hidden = false;
     if (left > 0) b.querySelector('b').textContent = mmss(left);
-    else if (!UI.rest.over) { UI.rest.over = true; b.classList.add('over'); b.querySelector('span').textContent = 'Recupero finito: prossima serie!'; b.querySelector('b').textContent = ''; try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* niente */ } }
+    else if (!UI.rest.over) { UI.rest.over = true; b.classList.add('over'); b.querySelector('span').textContent = 'Recupero finito: prossima serie!'; b.querySelector('b').textContent = ''; beep(); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* niente */ } }
     else if (left < -6) { UI.rest = null; b.hidden = true; b.classList.remove('over'); }
   }, 500);
 
@@ -376,7 +407,7 @@
       <div class="card"><label class="run-note"><small>Note sull'allenamento (facoltative)</small><textarea data-run="note" rows="2" placeholder="Es. stanco, dolore al ginocchio, ottimo pump…">${esc(r.note)}</textarea></label></div>
       <div class="row-btns"><button class="btn primary" data-act="run-end">Termina e salva nel diario</button><button class="btn" data-act="run-hide">‹ Torna alla scheda</button></div>
       <div class="row-btns"><button class="btn danger" data-act="run-cancel">Annulla allenamento</button></div>
-      <div id="rest" class="rest" hidden><span>Recupero</span><b></b><button data-act="rest-skip">Salta</button></div>`;
+      <div id="rest" class="rest" hidden><span>Recupero</span><b></b><button data-act="rest-add" title="Aggiungi 15 secondi al recupero">+15"</button><button data-act="rest-skip">Salta</button></div>`;
   }
   function viewDiary() {
     const list = diary();
@@ -545,11 +576,26 @@
         if (!s.reps) s.reps = (last && last[j] && last[j].reps) || s.tr || '';
         const sec = restSec(x.rest);
         UI.rest = sec ? { end: Date.now() + sec * 1000 } : null;
+        if (sec) audioUnlock();
       }
       saveRun(); render();
     },
     'run-add': el => { const x = getRun().items[Number(el.dataset.i)], p = x.sets[x.sets.length - 1]; x.sets.push({ kg: '', reps: '', done: false, tr: p.tr, tk: p.tk }); saveRun(); render(); },
     'run-rem': el => { const x = getRun().items[Number(el.dataset.i)]; if (x.sets.length > 1) x.sets.pop(); saveRun(); render(); },
+    'rest-add': () => {
+      // +15": se il recupero era già finito riparte da 15 secondi
+      if (!UI.rest) return;
+      audioUnlock();
+      const now = Date.now();
+      UI.rest.end = Math.max(UI.rest.end, now) + 15000;
+      if (UI.rest.over) {
+        UI.rest.over = false;
+        const b = document.getElementById('rest');
+        if (b) { b.classList.remove('over'); b.querySelector('span').textContent = 'Recupero'; }
+      }
+      const b = document.getElementById('rest');
+      if (b) b.querySelector('b').textContent = mmss(Math.ceil((UI.rest.end - now) / 1000));
+    },
     'rest-skip': () => { UI.rest = null; const b = document.getElementById('rest'); if (b) b.hidden = true; },
     'run-cancel': () => {
       if (!confirm('Annullare l\'allenamento? Quello che hai segnato non verrà salvato.')) return;
