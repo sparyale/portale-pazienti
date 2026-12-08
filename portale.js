@@ -138,13 +138,13 @@
         ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}${UI.msg ? `<div class="ok">${esc(UI.msg)}</div>` : ''}
         <button class="btn primary" ${UI.busy ? 'disabled' : ''}>${UI.busy ? 'Accesso…' : 'Accedi'}</button>
       </form>
-      <button class="link" data-act="forgot">Primo accesso, password dimenticata o link scaduto?</button>
-      <div class="tiny">Al primo accesso usa il link ricevuto via email per scegliere la tua password personale. Il link vale circa un'ora: se è scaduto, premi qui sopra e richiedine uno nuovo.</div>
+      <button class="link" data-act="forgot">Primo accesso o link di attivazione scaduto? Password dimenticata?</button>
+      <div class="tiny">Al primo accesso usa il link ricevuto via email per scegliere la tua password personale. Il link vale circa un'ora: se è scaduto prima che tu lo aprissi, premi qui sopra e richiedine uno nuovo, senza dover contattare lo studio.</div>
     </div></div>`;
   }
   function viewForgot() {
     return `<div class="login"><div class="login-card">
-      <div class="brand-big">Scegli la password</div>
+      <div class="brand-big">Attiva l'account o scegli la password</div>
       <div class="sub">Inserisci l'email con cui il tuo professionista ti ha registrato: riceverai un nuovo link per scegliere la password (vale anche se il primo link è scaduto).</div>
       <form id="f-forgot"><label>Email<input type="email" name="email" autocomplete="username" required></label>
         ${UI.err ? `<div class="err">${esc(UI.err)}</div>` : ''}${UI.msg ? `<div class="ok">${esc(UI.msg)}</div>` : ''}
@@ -172,6 +172,7 @@
     if (R.bad) {
       return `<div class="login"><div class="login-card"><div class="brand-big">Link non valido</div>
         <div class="err">${esc(R.bad)}</div>
+        <div class="sub" style="margin:10px 0">Succede spesso al primo accesso: il link di attivazione vale circa un'ora. Nessun problema, il tuo account è già pronto: richiedi un nuovo link e attivalo.</div>
         <button class="btn primary" data-act="reset-new">Richiedi un nuovo link</button></div></div>`;
     }
     if (!R.email) return '<div class="loading">Verifica del link…</div>';
